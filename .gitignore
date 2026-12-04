@@ -8,4 +8,4 @@
 /storage/uploads/*
 /storage/workbooks/
 !/storage/**/.htaccess
-/test
+/tests/
