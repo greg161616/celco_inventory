@@ -55,7 +55,7 @@ function request_transition(int $id, string $action, int $actor, array $input): 
                 ensure(can('requisition.create') && $owner && in_array($r['status'], ['DRAFT','SUBMITTED'], true), 'Only the requester can cancel an eligible request.');
                 $status = 'CANCELLED';
             } else {
-                ensure(can('requisition.approve') && !$owner && $entryUser != $actor && $r['status'] === 'SUBMITTED', 'A different authorized approver must review a submitted request.');
+                ensure(can('requisition.approve') && $actor != $r['requested_by'] && $r['status'] === 'SUBMITTED', 'A different authorized approver must review a submitted request.');
                 $status = choice($action, ['approve','reject']) === 'approve' ? 'APPROVED' : 'REJECTED';
                 if ($status === 'APPROVED') {
                     $some = false;

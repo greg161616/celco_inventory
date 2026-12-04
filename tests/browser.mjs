@@ -257,6 +257,45 @@ unset($fixture);
     const clickRecord = selector => evaluate('document.querySelector('+JSON.stringify('#record-dialog '+selector)+').click();true');
 
     const importCode = 'IMPORT-' + username.slice(8);
+    await navigate('modules/materials/index.php');
+    for (const width of [901, 390]) {
+        await viewport(width, 844);
+        checked(await evaluate(`(() => {
+            const button = document.querySelector('[data-material-results] .row-actions a');
+            const label = document.createRange();
+            label.selectNodeContents(button);
+            return button.textContent === 'View' && label.getClientRects().length === 1
+                && button.getBoundingClientRect().right <= button.closest('td').getBoundingClientRect().right;
+        })()`), width + 'px material View label fits on one line inside its cell');
+    }
+    async function setMaterialFilter(name, value) {
+        await evaluate(`(() => {
+            const field = document.querySelector('[data-material-filters]').elements[${JSON.stringify(name)}];
+            field.focus();
+            field.value = ${JSON.stringify(String(value))};
+            field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', {bubbles:true}));
+        })()`);
+        await until(()=>evaluate('!document.querySelector("[data-material-results]").hasAttribute("aria-busy")'), 'Material filter did not finish');
+    }
+    await setMaterialFilter('active', '0');
+    checked(await evaluate('document.querySelector("[data-material-count]").textContent.includes("26 records")'),
+        'choosing Inactive immediately filters the materials');
+    await setMaterialFilter('category', ids.category);
+    checked(await evaluate('!!document.querySelector("[data-material-results] .empty-state")'),
+        'category and status selections combine without submitting a form');
+    await setMaterialFilter('category', ids.filterCategory);
+    await setMaterialFilter('q', 'Z filter');
+    await evaluate('document.querySelector("[data-material-results] .pagination-bar a").click()');
+    await until(()=>evaluate('location.search.includes("page=2") && document.readyState==="complete" && document.querySelector(".pagination-bar small")?.textContent.includes("Page 2")'), 'Filtered material pagination did not open');
+    checked(await evaluate('document.querySelector("[name=q]").value==="Z filter" && document.querySelector("[name=active]").value==="0" && document.querySelector("[name=category]").value===' + JSON.stringify(String(ids.filterCategory))),
+        'paging keeps all three material filters selected');
+    await setMaterialFilter('q', 'Z filter material 26');
+    checked(await evaluate('document.activeElement.name==="q" && !location.search.includes("page=") && document.querySelector("main tbody").innerText.includes("Z filter material 26") && !document.querySelector("[data-material-filters] button")'),
+        'typing finds a material across pages and keeps focus in Search');
+    await setMaterialFilter('active', '1');
+    await setMaterialFilter('active', '');
+    checked(await evaluate('!new URL(location.href).searchParams.has("active") && document.querySelector("main tbody").innerText.includes("Z filter material 26")'),
+        'clearing the status selection restores matching materials');
     await navigate('modules/materials/index.php?q=' + importCode);
     async function previewMaterialFile() {
         await evaluate('document.querySelector("main a[href$=\'materials/import.php\']").click();true');
@@ -373,15 +412,19 @@ unset($fixture);
     const materialBalances = await evaluate(`Array.from(document.querySelectorAll('.balance-by-material tbody tr'),
         row => Array.from(row.cells, cell => cell.innerText.trim()))`);
     const wire = materialBalances.find(row => row[0] === code);
-    const unused = materialBalances.find(row => row[0] === importCode);
     checked(wire?.slice(3,6).join(',') === '107.500,3.125,110.625',
         'stock balance combines posted quantities across warehouses and conditions');
-    checked(unused?.slice(3,6).join(',') === '0.000,0.000,0.000',
-        'stock balance includes catalog materials with no stock movements');
+    checked(!materialBalances.some(row => row[0] === importCode),
+        'stock balance excludes materials with zero on hand');
+    checked(materialBalances.some(row => row[1] === 'Test meter' && row.slice(3,6).join(',') === '0.000,1.000,1.000'),
+        'materials with only damaged stock still appear');
     const unitTotals = await evaluate(`Array.from(document.querySelectorAll('.balance-by-unit tbody tr'),
         row => Array.from(row.cells, cell => cell.innerText.trim()))`);
     checked(unitTotals.some(row => row[0] === username.slice(8) && row[3] === '110.625')
         && unitTotals.some(row => row[0] === 'PC' && row[3] === '1.000'), 'stock balance totals are grouped by unit');
+    await navigate('modules/stock-balance/index.php?q=Imported+test+material');
+    checked(await evaluate('!!document.querySelector(".balance-by-material .empty-state") && document.querySelector(".pagination-bar small").textContent.includes("0 records") && !document.querySelector(".balance-by-unit")'),
+        'searching for a zero-stock material returns no balances or unit totals');
     await navigate('modules/stock-balance/index.php?q='+encodeURIComponent(code));
     checked(await evaluate("document.querySelectorAll('.balance-by-material tbody tr').length === 1 && document.querySelectorAll('.balance-by-unit tbody tr').length === 1"),
         'material search filters both the balance list and unit totals');

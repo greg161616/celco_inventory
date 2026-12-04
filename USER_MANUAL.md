@@ -31,7 +31,7 @@ In **Materials → Import Excel**, choose a workbook and select **Preview workbo
 
 Create a requisition with the department, warehouse, project, purpose and material lines. A requester uses their employee's department. An authorized account administrator can enter a request for another eligible user. Save the draft, review, and submit. Stock remains available until a posted issuance consumes it.
 
-A different approver can enter an approved quantity on each line, including zero for individual lines, and record remarks. Rejection requires a reason. The requester can cancel an eligible draft or submitted request. The detail page shows availability, decisions, approved quantities, issued quantities and quantities outstanding. The system updates partial and full fulfillment when issues post. Reversing a linked issue recalculates fulfillment.
+The person named as requester cannot approve their own request. Another approver, including an administrator who entered the request for that person, records an approved quantity on each line. Warehouse staff can approve a request they did not make, then release only the approved quantity. A line can be approved at zero. Rejection requires a reason. The requester can cancel an eligible draft or submitted request. The detail page shows availability, decisions, approved quantities, issued quantities and quantities outstanding. The system updates partial and full fulfillment when issues post. Reversing a linked issue recalculates fulfillment.
 
 ## Return, transfer and dispose
 

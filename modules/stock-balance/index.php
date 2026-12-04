@@ -7,10 +7,11 @@ require_permission('inventory.view');
 $query = string_value($_GET['q'] ?? '', 100, false);
 $source = ' FROM v_material_availability a
     JOIN materials m ON m.id = a.material_id
-    JOIN units u ON u.id = m.unit_id';
+    JOIN units u ON u.id = m.unit_id
+    WHERE a.total_qty > 0';
 $bindings = [];
 if ($query !== null) {
-    $source .= ' WHERE a.material_code LIKE ? OR a.name LIKE ?';
+    $source .= ' AND (a.material_code LIKE ? OR a.name LIKE ?)';
     $bindings = ['%' . $query . '%', '%' . $query . '%'];
 }
 

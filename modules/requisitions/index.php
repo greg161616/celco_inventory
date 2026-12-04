@@ -35,13 +35,16 @@ if ($r) {
             button_action('cancel', 'Cancel request', true);
         }
     }
-    if ($actor != $r['requested_by'] && $actor != $entryUser && can('requisition.approve') && $r['status'] === 'SUBMITTED') {
+    if ($actor != $r['requested_by'] && can('requisition.approve') && $r['status'] === 'SUBMITTED') {
+        echo '<p>Approve the quantities the warehouse may release. A line can be approved at zero.</p>';
         foreach ($lines as $l) {
             field('approved[' . $l['requisition_item_id'] . ']', $l['material'] . ' · approve (' . $l['unit'] . ')', $l['requested_qty']);
         }
         field('remarks', 'Decision remarks', '', 'textarea');
         button_action('approve', 'Approve quantities', true);
         button_action('reject', 'Reject request', true);
+    } elseif ($r['status'] === 'SUBMITTED') {
+        echo '<p>Waiting for approval. Warehouse can release these materials after an approver other than the requester approves the quantities.</p>';
     }echo '</form>';
     if (can('stock.issue') && in_array($r['status'], ['APPROVED','PARTIALLY_ISSUED'], true)) {
         dialog_link('modules/stock-transactions/index.php?type=ISSUE&new=1&request=' . $id, 'Prepare issuance');

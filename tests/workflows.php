@@ -19,6 +19,16 @@ $receive=inventory_draft($f,'RECEIPT',[inventory_line($wire,'12',null,$a)]);post
 $request=create_request($input,[['material_id'=>$wire,'quantity'=>'10']],$actor,doc_number('REQ'));
 request_transition($request,'submit',$actor,[]);$item=(int)scalar('SELECT id FROM requisition_items WHERE requisition_id=?',[$request]);$approval=['approved'=>[$item=>'8']];
 expect_inventory_rejection(fn()=>request_transition($request,'approve',$actor,$approval),'different authorized','self approval rejected');
+$askerRole=(int)scalar("SELECT id FROM roles WHERE code='REQUESTER'");
+$askerEmployee=insert_record('employees',['employee_no'=>'asker-'.$f['tag'],'full_name'=>'Asking crew','department_id'=>$f['department']]);
+$asker=insert_record('users',['username'=>'asker-'.$f['tag'],'role_id'=>$askerRole,'employee_id'=>$askerEmployee,'password_hash'=>password_hash(bin2hex(random_bytes(12)),PASSWORD_DEFAULT)]);
+$proxyInput=$input;$proxyInput['requested_by']=$asker;
+$proxy=create_request($proxyInput,[['material_id'=>$wire,'quantity'=>'2']],$actor,doc_number('REQ'));
+request_transition($proxy,'submit',$actor,[]);
+$proxyItem=(int)scalar('SELECT id FROM requisition_items WHERE requisition_id=?',[$proxy]);
+act_as($asker);expect_inventory_rejection(fn()=>request_transition($proxy,'approve',$asker,['approved'=>[$proxyItem=>'2']]),'different authorized','named requester cannot approve their own request');
+act_as($actor);request_transition($proxy,'approve',$actor,['approved'=>[$proxyItem=>'2'],'remarks'=>'Authorized for warehouse release']);
+checked(scalar('SELECT status FROM requisitions WHERE id=?',[$proxy])==='APPROVED','administrator who entered a request for someone else can approve it for release');
 act_as($reviewer);expect_inventory_rejection(fn()=>request_transition($request,'approve',$reviewer,['approved'=>[$item=>'11']]),'exceeds','excess approval rejected');request_transition($request,'approve',$reviewer,$approval);
 assert_balance($wire,$a,'12');act_as($actor);
 $issue=fn($q)=>inventory_draft($f,'ISSUE',[inventory_line($wire,$q,$a,null,['requisition_item_id'=>$item])]);

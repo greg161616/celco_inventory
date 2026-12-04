@@ -1,4 +1,77 @@
 (() => {
+  const materialRequests = new WeakMap();
+
+  function refreshMaterials(form, {delay = 0, page = null, trigger = null} = {}) {
+    const previous = materialRequests.get(form);
+    if (previous) {
+      clearTimeout(previous.timer);
+      previous.controller.abort();
+    }
+    const controller = new AbortController();
+    const results = form.parentElement.querySelector('[data-material-results]');
+    const url = new URL(form.action);
+    for (const [key, value] of new FormData(form)) {
+      if (value !== '') url.searchParams.set(key, value);
+    }
+    if (page && !previous) url.searchParams.set('page', page);
+    results.setAttribute('aria-busy', 'true');
+
+    async function update() {
+      try {
+        const response = await fetch(url, {signal: controller.signal, credentials: 'same-origin'});
+        const html = await response.text();
+        if (controller.signal.aborted || !form.isConnected) return;
+        if (new URL(response.url).pathname.endsWith('/auth/login.php')) {
+          location.assign(response.url);
+          return;
+        }
+        const documentResult = new DOMParser().parseFromString(html, 'text/html');
+        const next = documentResult.querySelector('[data-material-results]');
+        if (!response.ok || !next) {
+          throw new Error(documentResult.querySelector('main p')?.textContent || 'Could not load materials. Try again.');
+        }
+        // Pager links are relative to the catalog, including when it is open inside a dialog.
+        next.querySelectorAll('a[href]').forEach(link => {
+          link.href = new URL(link.getAttribute('href'), url).href;
+        });
+        const restoreFocus = trigger && document.activeElement === trigger && results.contains(trigger);
+        results.replaceChildren(...Array.from(next.children));
+        form.parentElement.querySelector('[data-material-count]').textContent = results.querySelector('.pagination-bar small').textContent;
+        const dialog = form.closest('.record-dialog');
+        if (dialog) dialog.dataset.url = url.href;
+        else history.replaceState(history.state, '', url);
+        if (restoreFocus) {
+          const replacement = Array.from(results.querySelectorAll('a')).find(link => link.href === trigger.href);
+          (replacement || form.elements.q).focus({preventScroll: true});
+        }
+      } catch (error) {
+        if (!controller.signal.aborted && form.isConnected) window.CelcoUI.toast(error.message, 'danger');
+      } finally {
+        if (!controller.signal.aborted) {
+          materialRequests.delete(form);
+          results.removeAttribute('aria-busy');
+        }
+      }
+    }
+    const timer = setTimeout(update, delay);
+    materialRequests.set(form, {controller, timer});
+  }
+
+  document.addEventListener('input', event => {
+    if (!event.isComposing && event.target.matches('[data-material-filters] input[name="q"]')) {
+      refreshMaterials(event.target.form, {delay: 250});
+    }
+  });
+  document.addEventListener('change', event => {
+    if (event.target.matches('[data-material-filters] select')) refreshMaterials(event.target.form);
+  });
+  document.addEventListener('submit', event => {
+    if (event.target.matches('[data-material-filters]')) {
+      event.preventDefault();
+      refreshMaterials(event.target);
+    }
+  });
+
   function initialize(form) {
     if (form.dataset.linesInitialized) return;
     const lines = form.querySelector('[data-lines]');
@@ -105,6 +178,6 @@
     root.querySelectorAll('[data-lines-form]').forEach(initialize);
   }
 
-  window.CelcoForms = Object.freeze({init});
+  window.CelcoForms = Object.freeze({init, refreshMaterials});
   init();
 })();

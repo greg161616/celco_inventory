@@ -156,6 +156,11 @@
     async function refreshList(trigger) {
         const main = document.querySelector('#main-content');
         const url = new URL(location.href);
+        const materialFilters = main.querySelector('[data-material-filters]');
+        if (materialFilters) {
+            window.CelcoForms.refreshMaterials(materialFilters, {page: url.searchParams.get('page'), trigger});
+            return;
+        }
         if (['id','new','edit'].some(key => url.searchParams.has(key)) || !main.querySelector('table')
             || main.querySelector('[data-dashboard-filter]') || url.pathname.endsWith('/reports/index.php')) {
             location.reload();

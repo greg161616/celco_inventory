@@ -133,12 +133,13 @@ if ($edit) {
             dialog_link('modules/materials/import.php', 'Import Excel');
         }page_link('modules/materials/export.php', 'Export Excel');
     }
-    echo '<form method="get" class="panel form-grid">';
-    field('q', 'Search', $_GET['q'] ?? '');
+    $liveFilters = $module === 'materials';
+    echo '<form method="get" class="panel form-grid"' . ($liveFilters ? ' data-material-filters action="' . e(app_url($base)) . '"' : '') . '>';
+    field('q', 'Search', $_GET['q'] ?? '', $liveFilters ? 'search' : 'text');
     $where = [];
     $args = [];
     $q = string_value($_GET['q'] ?? '', 150, false);
-    if ($q) {
+    if ($q !== null) {
         $terms = [];
         foreach ($fields as $key => $def) {
             if (in_array($def[1], ['code','text','email','memo'], true)) {
@@ -161,7 +162,11 @@ if ($edit) {
             $args[] = id_value($_GET['category']);
         }
     }
-    echo '<button class="btn btn-outline-primary">Filter</button></form>';
+    if (!$liveFilters) {
+        echo '<button class="btn btn-outline-primary">Filter</button>';
+    }
+    echo '</form>';
+    if ($liveFilters) echo '<div data-material-results>';
     $where = $where ? ' WHERE ' . implode(' AND ', $where) : '';
     $cols = [];
     $select = ['t.id'];
@@ -183,5 +188,6 @@ if ($edit) {
     }
     table_html($cols, rows('SELECT ' . implode(',', $select) . " FROM $module t $joins $where ORDER BY t.id DESC" . page_limit(), $args), fn ($r) => dialog_link($base . '?id=' . $r['id'],'View'));
     pager((int)scalar("SELECT COUNT(*) FROM $module t $where",$args));
+    if ($liveFilters) echo '</div><span class="visually-hidden" role="status" data-material-count></span>';
 }
 layout_end();

@@ -18,6 +18,11 @@ $_SESSION = ['user_id'=>$actor,'credential_version'=>hash('sha256',$hash)];
 $tag = substr($name,8);
 $category = catalog_save('categories',['name'=>"Browser category $tag"]);
 $unit = catalog_save('units',['name'=>'Metres','code'=>$tag]);
+$filterCategory = catalog_save('categories', ['name'=>"Filter category $tag"]);
+for ($i = 1; $i <= 26; $i++) {
+    catalog_save('materials', ['material_code'=>"FILTER-$tag-$i", 'name'=>"Z filter material $i",
+        'category_id'=>$filterCategory, 'unit_id'=>$unit, 'is_active'=>0]);
+}
 $material = catalog_save('materials',['material_code'=>"WIRE-$tag",'name'=>'Insulated wire','category_id'=>$category,'unit_id'=>$unit]);
 $warehouse = catalog_save('warehouses',['code'=>$tag,'name'=>"Browser warehouse $tag"]);
 $annex = catalog_save('warehouses',['code'=>"A-$tag",'name'=>"Annex $tag"]);
@@ -26,7 +31,7 @@ $meter = catalog_save('materials',['material_code'=>"METER-$tag",'name'=>'Test m
 $department = catalog_save('departments',['code'=>$tag,'name'=>"Browser department $tag"]);
 $receipt = save_document('RECEIPT',['document_date'=>date('Y-m-d')],[
     ['material_id'=>$material,'quantity'=>'100','to_warehouse_id'=>$warehouse],
-    ['material_id'=>$meter,'quantity'=>'1','to_warehouse_id'=>$warehouse,'serials'=>["SN-$tag"]],
+    ['material_id'=>$meter,'quantity'=>'1','to_warehouse_id'=>$warehouse,'to_condition'=>'DAMAGED','serials'=>["SN-$tag"]],
     ['material_id'=>$material,'quantity'=>'3.125','to_warehouse_id'=>$annex,'to_condition'=>'DAMAGED']
 ],$actor,doc_number('RECEIPT'));
 post_document($receipt,$actor,'RECEIPT');
@@ -64,4 +69,4 @@ foreach (['C5','F5','I5','L5'] as $cell) $office->fromArray(['Quantity','Unit co
 $office->setCellValue('A6', 'Workbook test item')->setCellValue('B6', 5)->setCellValue('L6', 2.5);
 $office->setCellValue('M6', 12.3456)->setCellValue('N6', 30.864);
 (new PhpOffice\PhpSpreadsheet\Writer\Xlsx($officeBook))->save($outputDir . '/office.xlsx');
-echo json_encode(compact('actor','category','unit','material','serial','warehouse','department','receipt','request','count','role'),JSON_THROW_ON_ERROR);
+echo json_encode(compact('actor','category','filterCategory','unit','material','serial','warehouse','department','receipt','request','count','role'),JSON_THROW_ON_ERROR);
