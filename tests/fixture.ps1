@@ -15,10 +15,22 @@ if ($Stop) {
         (Resolve-Path -LiteralPath $Stop).Path -ne (Join-Path $resolved 'fixture.json')) {
         throw 'The supplied file does not identify a temporary CELCO fixture.'
     }
-    & $php (Join-Path $PSScriptRoot 'schema.php') shutdown $Stop
-    if ($LASTEXITCODE -ne 0) { throw 'Fixture identity verification or shutdown failed.' }
     $process = Get-Process -Id $fixture.processId -ErrorAction SilentlyContinue
-    if ($process -and -not $process.WaitForExit(15000)) { throw 'Fixture shutdown is still pending.' }
+    if ($process) {
+        # Retain the process handle across SQL shutdown so PID reuse cannot target another server.
+        $null = $process.Handle
+        $sqlPid = & $php (Join-Path $PSScriptRoot 'schema.php') shutdown $Stop
+        if ($LASTEXITCODE -ne 0 -or "$sqlPid" -ne "$($process.Id)") {
+            throw 'The SQL server and the original fixture process could not be matched.'
+        }
+        if (-not $process.WaitForExit(15000)) {
+            $process.Kill()
+            if (-not $process.WaitForExit(10000)) { throw 'The verified disposable process is still running.' }
+        }
+    }
+    if ($fixture.database -ne 'celco_ims_test' -or $fixture.host -ne '127.0.0.1' -or $fixture.port -eq 3306) {
+        throw 'Refusing to remove a directory outside the test fixture.'
+    }
     Remove-Item -LiteralPath $resolved -Force -Recurse
     return
 }
@@ -53,7 +65,8 @@ FLUSH PRIVILEGES;
 $arguments = @(
     '--no-defaults', '--standalone', "--basedir=`"$(Join-Path $Xampp 'mysql')`"", "--datadir=`"$dataDir`"",
     "--port=$Port", "--socket=celco-fixture-$Port", '--bind-address=127.0.0.1', '--skip-name-resolve',
-    '--innodb-buffer-pool-size=32M', '--max-connections=32', '--table-open-cache=128',
+    '--innodb-buffer-pool-size=32M', '--skip-innodb-use-native-aio', '--skip-innodb-stats-persistent',
+    '--max-connections=32', '--table-open-cache=128',
     "--init-file=`"$secretFile`"", "--log-error=`"$(Join-Path $fixtureRoot 'server.log')`""
 )
 $process = Start-Process -FilePath $server -ArgumentList $arguments -WindowStyle Hidden -PassThru
@@ -64,8 +77,10 @@ $configuration = @{
 }
 [IO.File]::WriteAllText($manifest, ($configuration | ConvertTo-Json), $utf8)
 try {
-    & $php (Join-Path $PSScriptRoot 'schema.php') initialize $manifest
-    if ($LASTEXITCODE -ne 0) { throw "Could not initialize the test schema. See $fixtureRoot\server.log." }
+    $initialized = & $php (Join-Path $PSScriptRoot 'schema.php') initialize $manifest
+    if ($LASTEXITCODE -ne 0 -or "$initialized" -ne 'INITIALIZED') {
+        throw "Could not initialize the test schema. See $fixtureRoot\server.log."
+    }
 } catch {
     if (-not $process.HasExited) { $process.Kill(); $null = $process.WaitForExit(15000) }
     throw

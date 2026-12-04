@@ -143,6 +143,10 @@ function wire_acceptance(array $f): void
     $opening = inventory_draft($f, 'OPENING', [inventory_line($wire, '0.125', null, $b)]);
     post_document($opening, $actor);
     assert_balance($wire, $b, '0.125');
+    reverse_document($opening, $actor, 'Undo isolated opening');
+    // Undoing dependent documents restores eligibility to correct the original return.
+    reverse_document($return, $actor, 'Return entered in error');
+    assert_balance($wire, $a, '70');
     assert_reconciled($f);
 }
 

@@ -1,0 +1,48 @@
+@page { margin: 12mm 11mm 15mm; }
+body { margin: 0; color: #161616; font: 9pt/1.32 "DejaVu Sans", Arial, sans-serif; }
+:host { display: block; color: #161616; font: 9pt/1.32 "DejaVu Sans", Arial, sans-serif; }
+.paper-sheet table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.paper-sheet th, .paper-sheet td { overflow-wrap: break-word; word-wrap: break-word; }
+.letterhead td { vertical-align: middle; padding: 0 3pt; }
+.logo-cell { width: 19%; } .logo-cell img { height: 38pt; width: auto; max-width: 100%; }
+.cooperative { text-align: center; font-size: 10pt; } .cooperative strong { text-transform: uppercase; }
+.number-cell { width: 23%; text-align: right; font-size: 8pt; } .number-cell b, .number-cell small { display: block; }
+.paper-sheet h1 { margin: 10pt 0 6pt; text-transform: uppercase; text-align: center; font: bold 15pt "DejaVu Serif",Georgia,serif; }
+.document-status { margin: 0 0 6pt; font: bold 8pt Arial,sans-serif; letter-spacing: 1px; text-align: center; }
+.paper-fields td, .ruled td, .ruled th { border: .65pt solid #202020; padding: 3pt 4pt; vertical-align: top; }
+.paper-fields td { width: 50%; } .paper-fields b { margin-right: 4pt; }
+.ruled { margin: 4pt 0 0; } .ruled th { background: #f0f0ed; text-align: left; vertical-align: middle; font-size: 8pt; }
+.ruled thead { display: table-header-group; } .ruled tr, .signatures, .document-total { page-break-inside: avoid; }
+.ruled .write-row td { font-size: 8pt; height: 8pt; padding: 1.5pt 4pt; }
+.document-total { border: .65pt solid #202020; border-top: 0; text-align: right; padding: 4pt; min-height: 12pt; }
+.document-total strong { text-transform: uppercase; margin-right: 18pt; }
+.document-note { font-size: 8pt; margin: 7pt 0; }
+.signatures { margin-top: 15pt; } .signatures td { vertical-align: top; padding: 0 6pt; font-size: 8pt; }
+.signature-line { text-align: center; border-top: .65pt solid #303030; margin-top: 21pt; padding-top: 3pt; }
+.paper-receiving { line-height: 1.2; }
+.paper-receiving .paper-fields td, .paper-receiving .ruled td { padding: 2pt 4pt; }
+.paper-receiving .ruled .write-row td { padding: 1pt 4pt; }
+.paper-receiving .signatures { margin-top: 10pt; }
+.paper-receiving .signature-line { margin-top: 15pt; }
+@media screen {
+    .preview { background: #e9edf1; font-family: Arial,sans-serif; }
+    .paper-tools { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 12px; }
+    .paper-tools a,.paper-tools button { color: #143657; background: white; border: 1px solid #aebdcb; border-radius: 4px; padding: 8px 13px; text-decoration: none; font: 600 14px Arial,sans-serif; cursor: pointer; }
+    .paper-tools button { background: #0057b8; color: white; border-color: #0057b8; }
+    .preview main { overflow-x: auto; padding: 0 10px 26px; }
+    .preview .paper-sheet { box-sizing: border-box; width: 210mm; min-height: 270mm; margin: 0 auto; padding: 12mm 11mm; background: white; box-shadow: 0 2px 9px #273f4f27; }
+    .preview.landscape .paper-sheet { width: 297mm; min-height: 185mm; }
+}
+@media screen and (max-width: 767px) {
+    .preview main { padding: 0 0 .75rem; }
+    .preview .paper-sheet, .preview.landscape .paper-sheet {
+        width: 100%; min-height: 0; padding: .85rem; overflow-wrap: anywhere;
+    }
+    .paper-table-scroll { overflow-x: auto; }
+    .paper-table-scroll:focus-visible { outline: 2px solid #0057b8; outline-offset: 2px; }
+    .paper-table-scroll .ruled { min-width: calc(var(--paper-columns) * 5.5rem); }
+    .paper-fields, .paper-fields tbody, .paper-fields tr, .paper-fields td { display: block; }
+    .paper-fields td { box-sizing: border-box; width: 100%; }
+}
+@media print { .paper-tools { display: none; } .preview main { margin: 0; padding: 0; } }
+

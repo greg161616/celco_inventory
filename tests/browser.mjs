@@ -86,7 +86,7 @@ async function devtools(url, onEvent=()=>{}) {
 }
 
 try {
-    const seed = spawnSync(php, [path.join(root,'tests/browser_fixture.php')], {
+    const seed = spawnSync(php, [path.join(root,'tests/browser_fixture.php'),temp], {
         cwd:root, encoding:'utf8', windowsHide:true,
         env:{...process.env,CELCO_QA_USER:username,CELCO_QA_PASSWORD:password},
     });
@@ -122,6 +122,28 @@ unset($fixture);
     const base = 'http://127.0.0.1:' + port + '/';
     start(php,['-d','session.save_path='+path.join(site,'sessions'),'-S','127.0.0.1:'+port,'-t',site]);
     await until(async()=> (await fetch(base+'auth/login.php')).ok,'PHP did not start');
+    const anonymous = await fetch(base+'modules/materials/index.php', {redirect:'manual'});
+    checked(anonymous.status === 303 && anonymous.headers.get('location')?.endsWith('/auth/login.php'),'protected page redirects an anonymous visitor');
+    checked((await fetch(base+'api/notifications.php')).status === 401,'protected API requires a session');
+    const anonymousStock = await fetch(base+'modules/stock-transactions/index.php',{redirect:'manual'});
+    checked(anonymousStock.status===303 && anonymousStock.headers.get('location')?.endsWith('/auth/login.php'),
+        'stock transactions redirects an anonymous visitor to sign in');
+    const loginPage = await fetch(base+'auth/login.php');
+    const initialCookie = loginPage.headers.getSetCookie()[0].split(';')[0];
+    const token = (await loginPage.text()).match(/name="csrf" value="([^"]+)"/)?.[1];
+    const loggedIn = await fetch(base+'auth/login.php', {method:'POST', redirect:'manual',
+        headers:{cookie:initialCookie}, body:new URLSearchParams({username:username+'-requester',password,csrf:token})});
+    const userCookie = loggedIn.headers.getSetCookie()[0]?.split(';')[0];
+    checked(loggedIn.status===303 && Boolean(userCookie) && userCookie!==initialCookie,'successful login rotates the session ID');
+    const userHeaders = {cookie:userCookie};
+    checked((await fetch(base+'modules/users/index.php',{headers:userHeaders})).status===403,'requester cannot open user administration');
+    checked((await fetch(base+'modules/stock-transactions/index.php',{headers:userHeaders})).status===403,
+        'requester without stock-operation permissions cannot open stock transactions');
+    checked((await fetch(base+'modules/requisitions/index.php?id='+ids.request,{headers:userHeaders})).status===403,'requester cannot read another account’s request');
+    checked((await fetch(base+'modules/reports/document.php?type=REQUISITION&template=mrs&format=pdf&id='+ids.request,{headers:userHeaders})).status===403,'paper PDF enforces requisition ownership');
+    checked((await fetch(base+'api/request.php?id='+ids.request,{headers:userHeaders})).status===403,'issuance API checks permission independently');
+    checked((await fetch(base+'modules/notifications/index.php',{method:'POST',headers:userHeaders,
+        body:new URLSearchParams({action:'all',csrf:'expired'})})).status===403,'state change with an invalid CSRF token is rejected');
     start(browser,['--headless=new','--no-first-run','--disable-background-networking','--disable-sync',
         '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,
         '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1','about:blank']);
@@ -164,6 +186,21 @@ unset($fixture);
     await navigate('auth/login.php');
     await evaluate('document.querySelector("[name=username]").value='+JSON.stringify(username)+';document.querySelector("[name=password]").value='+JSON.stringify(password)+';document.querySelector("form").requestSubmit();true');
     await until(()=>evaluate('location.pathname.includes("/dashboard/") && document.readyState==="complete" && !!window.CelcoUI'),'Sign-in did not reach the dashboard');
+    await navigate('modules/users/index.php');
+    checked(await evaluate('document.querySelector("main h1")?.textContent==="Users & Roles" && document.querySelector("main nav[aria-label=\\"User administration sections\\"] a[href*=\\"section=roles\\"]")'),
+        'Users and Roles share one administration page');
+    await navigate('modules/users/index.php?section=roles');
+    checked(await evaluate('document.querySelector("main nav[aria-label=\\"User administration sections\\"] a.btn-primary")?.href.includes("section=roles") && document.querySelector("main table")'),
+        'combined page switches to the roles list');
+    const legacyRoles=await evaluate('fetch(location.origin+"/modules/roles/index.php?new=1").then(response=>response.url)');
+    checked(legacyRoles.includes('/modules/users/index.php?') && legacyRoles.includes('section=roles'),
+        'old Roles links redirect into Users & Roles');
+    await navigate('modules/reports/index.php?report=audit-trail');
+    checked(await evaluate('document.querySelector("main h2")?.textContent==="Audit Trail Report" && document.querySelector("main input[name=q]") && [...document.querySelectorAll("main table th")].some(th=>th.textContent==="Details")'),
+        'audit trail is searchable and available as a report');
+    const legacyAudit=await evaluate('fetch(location.origin+"/modules/audit-logs/index.php").then(response=>response.url)');
+    checked(legacyAudit.includes('/modules/reports/index.php?report=audit-trail'),
+        'old Audit trail links redirect into Reports');
     const dashboard='modules/dashboard/index.php';
     for (const width of [1366,390]) {
         await viewport(width,width===390?844:900);
@@ -180,40 +217,257 @@ unset($fixture);
         await until(()=>evaluate('location.search.includes("warehouse_id='+ids.warehouse+'") && !document.querySelector("#dashboard-results").hasAttribute("aria-busy")'),'Dashboard Fetch failed at '+width+'px');
         checked([...responses].some(([url,status])=>url.includes('/api/dashboard.php?') && status===200),width+'px dashboard Fetch response and DOM refresh');
     }
-    await navigate('modules/stock-in/index.php?type=RECEIPT&new=1');
+    await navigate('modules/categories/index.php');
+    checked(await evaluate('document.querySelectorAll("#workspace-menu details").length===4 && [...document.querySelectorAll("#workspace-menu details")].filter(g=>g.open).length===1'),
+        'sidebar groups collapse to the current module');
+    await evaluate('Array.from(document.querySelectorAll("main a[data-open-dialog]")).find(a=>a.textContent.includes("Add record")).click();true');
+    await until(()=>evaluate('document.querySelector("#record-dialog[open] form input[name=name]")!==null'),'Create form did not open in a modal');
+    checked(await evaluate('(()=>{const r=document.querySelector("#record-dialog").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight})()'),
+        'record modal fits the viewport');
+    const modalCategory='Browser modal category '+username;
+    await evaluate('const form=document.querySelector("#record-dialog form");form.elements.name.value='+JSON.stringify(modalCategory)+';form.querySelector("button[type=submit]").click();true');
+    await until(()=>evaluate('document.querySelector("#decision-dialog[open]")!==null'),'Save confirmation modal did not open');
+    await evaluate('document.querySelector("#decision-dialog [data-accept]").click();true');
+    await until(()=>evaluate('document.querySelector("#record-dialog").open && document.querySelector("#record-dialog").innerText.includes('+JSON.stringify(modalCategory)+') && !document.querySelector(".record-content").hasAttribute("aria-busy")'),
+        'Modal create did not return the saved record');
+    checked(await evaluate('!!document.querySelector("#record-dialog .alert-success")'),
+        'modal displays the saved status inside its visible content');
+    checked(await evaluate('document.querySelector("#record-dialog").innerText.includes("Archive category")'),
+        'saved record exposes its destructive action inside the modal');
+    await evaluate('document.querySelector("#record-dialog button[data-destructive]").click();true');
+    await until(()=>evaluate('document.querySelector("#decision-dialog[open]")!==null'),'Destructive confirmation modal did not open');
+    checked(await evaluate('(()=>{const r=document.querySelector("#decision-dialog").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight})()'),
+        'confirmation modal fits the viewport');
+    await evaluate('document.querySelector("#decision-dialog button[value=cancel]").click();true');
+    await until(()=>evaluate('!document.querySelector("#decision-dialog").open && document.querySelector("#record-dialog").innerText.includes("Archive category")'),
+        'cancelling confirmation leaves the record unchanged');
+    await evaluate('document.querySelector("#record-dialog button[data-destructive]").click();true');
+    await until(()=>evaluate('document.querySelector("#decision-dialog[open]")!==null'),'Destructive confirmation modal did not reopen');
+    await evaluate('document.querySelector("#decision-dialog [data-accept]").click();true');
+    await until(()=>evaluate('document.querySelector("#record-dialog").innerText.includes("Reactivate category") && !document.querySelector(".record-content").hasAttribute("aria-busy")'),
+        'Destructive action did not complete inside the modal');
+    await evaluate('document.querySelector("#record-dialog").close();true');
+    await until(()=>evaluate('!document.querySelector("#record-dialog").open && document.readyState==="complete"'),
+        'Workspace did not refresh after closing the changed record modal');
+    async function confirmOperation() {
+        await until(()=>evaluate('document.querySelector("#decision-dialog").open'),'Confirmation did not open');
+        await evaluate('document.querySelector("#decision-dialog [data-accept]").click();true');
+    }
+    const recordReady = selector => until(()=>evaluate('!document.querySelector(".record-content").hasAttribute("aria-busy") && !!document.querySelector('+JSON.stringify('#record-dialog[open] '+selector)+')'),'Missing record control '+selector);
+    const clickRecord = selector => evaluate('document.querySelector('+JSON.stringify('#record-dialog '+selector)+').click();true');
+
+    const importCode = 'IMPORT-' + username.slice(8);
+    await navigate('modules/materials/index.php?q=' + importCode);
+    async function previewMaterialFile() {
+        await evaluate('document.querySelector("main a[href$=\'materials/import.php\']").click();true');
+        await recordReady('input[name=workbook]');
+        const doc = await client.send('DOM.getDocument');
+        const input = await client.send('DOM.querySelector',{nodeId:doc.root.nodeId,selector:'#record-dialog input[name=workbook]'});
+        await client.send('DOM.setFileInputFiles',{nodeId:input.nodeId,files:[path.join(temp,'materials.xlsx')]});
+        await clickRecord('button[value=preview]');
+        await recordReady('input[name=preview_token]');
+    }
+    await previewMaterialFile();
+    const mobilePreview = await evaluate(`(() => {
+        const wrap = document.querySelector('#record-dialog .table-wrap');
+        const labels = [...wrap.querySelectorAll('tbody tr:first-child .cell-label')];
+        return wrap.scrollWidth <= wrap.clientWidth + 1 && labels.length === wrap.querySelectorAll('th').length
+            && labels.every(label => label.getBoundingClientRect().width > 0);
+    })()`);
+    checked(mobilePreview, 'mobile import preview fits the dialog and labels every value');
+    await clickRecord('button[value=confirm]');
+    await confirmOperation();
+    await recordReady('[data-flash=success]');
+    checked(await evaluate('document.querySelector("#record-dialog").innerText.includes("Created 1, updated 0, unchanged 0")'),
+        'catalog import shows the committed row counts');
+    await clickRecord('[data-dismiss-record]');
+    await until(()=>evaluate('document.querySelector("main tbody")?.innerText.includes('+JSON.stringify(importCode)+')'),
+        'The confirmed material did not appear in the filtered catalog');
+    await previewMaterialFile();
+    checked(await evaluate('document.querySelector("#record-dialog .alert-warning li")?.textContent.includes("Material code already exists. (Row 2)") && !document.querySelector("#record-dialog button[value=confirm]")'),
+        're-upload finds the saved material and explains why the duplicate cannot be imported');
+    await clickRecord('[data-dismiss-record]');
+
+    await viewport(1366,900);
+    const unitCode='QA-'+username.slice(8);
+    await navigate('modules/units/index.php?q='+unitCode);
+    await evaluate('document.querySelector("main a[data-open-dialog]").click();true');
+    await recordReady('input[name=code]');
+    await evaluate('const unitForm=document.querySelector("#record-dialog form");unitForm.elements.code.value="M";unitForm.elements.name.value="Modal test unit";unitForm.querySelector("button[value=save]").click();true');
+    await confirmOperation();
+    await recordReady('[data-dialog-error]');
+    checked(await evaluate('document.querySelector("#record-dialog input[name=name]").value==="Modal test unit"'),'validation error retains entered fields in the modal');
+    await evaluate('document.querySelector("#record-dialog input[name=code]").value='+JSON.stringify(unitCode)+';true');
+    await clickRecord('[value=save]');
+    await confirmOperation();
+    await recordReady('button[value=delete]');
+    await clickRecord('a[href*="edit=1"]');
+    await recordReady('input[name=name]');
+    await evaluate('document.querySelector("#record-dialog input[name=name]").value="Revised modal unit";true');
+    await clickRecord('[value=save]');
+    await confirmOperation();
+    await recordReady('[value=delete]');
+    await clickRecord('[value=delete]');
+    await until(()=>evaluate('document.querySelector("#decision-dialog").open'),'Delete confirmation did not open');
+    checked(await evaluate('document.querySelector("#decision-detail").textContent.includes("Revised modal unit") && document.activeElement.value==="cancel"'),'delete identifies the edited record and focuses Cancel');
+    await client.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await client.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await until(()=>evaluate('!document.querySelector("#decision-dialog").open && !!document.querySelector("#record-dialog[open] button[value=delete]")'),'Escape did not cancel deletion');
+    await clickRecord('[value=delete]');
+    await confirmOperation();
+    await until(()=>evaluate('!document.querySelector("#record-dialog").open && document.readyState==="complete" && document.querySelector("main table")?.textContent.includes("No records found")'),'Deleted unit did not return to its filtered list');
+    checked(await evaluate('new URL(location.href).searchParams.get("q")==='+JSON.stringify(unitCode)),'confirmed deletion preserves the originating list filter');
+
+    await navigate('modules/stock-transactions/index.php?type=RECEIPT');
+    await evaluate('document.querySelector("main a[data-open-dialog][href*=\'new=1\']").click();true');
+    await recordReady('[data-lines-form]');
     const code='WIRE-'+username.slice(8);
     await evaluate('const search=document.querySelector("[data-material-search]");search.value='+JSON.stringify(code)+';search.dispatchEvent(new Event("input",{bubbles:true}));true');
-    await until(()=>evaluate('!!Array.from(document.querySelector("[name=\'lines[0][material_id]\']").options).find(o=>o.textContent.includes('+JSON.stringify(code)+'))'),'Receipt material search did not find the fixture material');
+    await until(()=>evaluate('[...document.querySelector("#record-dialog select[name$=\'[material_id]\']").options].some(o=>o.textContent.includes('+JSON.stringify(code)+'))'),'Receipt modal lookup did not find the fixture material');
     await evaluate('const form=document.querySelector("[data-lines-form]");form.elements["lines[0][material_id]"].value='+JSON.stringify(String(ids.material))+
-        ';form.elements["lines[0][quantity]"].value="6";form.elements["lines[0][to_warehouse_id]"].value='+JSON.stringify(String(ids.warehouse))+
+        ';form.elements["lines[0][quantity]"].value="6";form.elements["lines[0][unit_cost]"].value="42.5";form.elements["lines[0][to_warehouse_id]"].value='+JSON.stringify(String(ids.warehouse))+
         ';form.querySelector("button[value=create]").click();true');
-    await until(()=>evaluate('location.search.includes("id=") && document.readyState==="complete" && document.querySelector("article.panel")?.innerText.includes("DRAFT")'),'Receipt draft was not created');
-    const receiptDetail=await evaluate('location.pathname.slice(1)+location.search');
-    const editLink=await evaluate('Array.from(document.querySelectorAll("main a")).find(a=>a.textContent==="Edit draft")?.href');
-    if (!editLink?.startsWith(base)) throw new Error('Draft editing link is missing');
-    await navigate(editLink.slice(base.length));
-    checked(await evaluate('document.querySelector("[data-lines-form]").elements["lines[0][quantity]"].value==="6.000"'),'draft edit form restores the saved line quantity');
-    await evaluate('const editForm=document.querySelector("[data-lines-form]"); editForm.elements["lines[0][quantity]"].value="7.500";editForm.querySelector("button[value=edit]").click();true');
-    await until(()=>evaluate('!location.search.includes("edit=") && document.readyState==="complete" && document.querySelector("main table")?.innerText.includes("7.500")'),'Receipt draft update was not saved');
-    checked(await evaluate('location.pathname.slice(1)+location.search')===receiptDetail,'draft edit retains the original document');
-    await evaluate('document.querySelector("main button[value=post]").click()');
-    await until(()=>evaluate('!!document.querySelector(".swal2-confirm")'),'Receipt post confirmation was not shown');
-    await evaluate('document.querySelector(".swal2-confirm").click()');
-    await until(()=>evaluate('document.readyState==="complete" && document.querySelector("article.panel")?.innerText.includes("POSTED")'),'Receipt posting did not complete');
-    checked(await evaluate('location.pathname.slice(1)+location.search')===receiptDetail,'same receipt reached posted status');
+    await confirmOperation();
+    await recordReady('article.panel');
+    const receiptDetail=await evaluate('document.querySelector("#record-dialog").dataset.url');
+    await viewport(820,800);
+    checked(await evaluate(`(() => {
+        const table = document.querySelector('#record-dialog article table');
+        const headers = Array.from(table.tHead.rows[0].cells, cell => cell.textContent);
+        const cells = table.tBodies[0].rows[0].cells;
+        const cost = cells[4].lastChild;
+        const range = document.createRange();
+        range.selectNodeContents(cost);
+        return headers.length === 6 && headers[5] === 'To' && cost.textContent === '42.5000'
+            && range.getClientRects().length === 1 && table.parentElement.scrollWidth <= table.parentElement.clientWidth + 1;
+    })()`), 'receiving table fits at 820px with the full unit cost and populated destination');
+    await viewport(390,844);
+    checked(await evaluate(`(() => {
+        const wrap = document.querySelector('#record-dialog article .table-wrap');
+        const label = wrap.querySelector('tbody td:last-child .cell-label');
+        return label.innerText === 'To' && label.getBoundingClientRect().width > 0 && wrap.scrollWidth <= wrap.clientWidth + 1;
+    })()`), 'receiving detail shows labeled values within the mobile dialog');
+    await viewport(1366,900);
+    await clickRecord('a[href*="edit=1"]');
+    await recordReady('[data-lines-form]');
+    checked(await evaluate('document.querySelector("[data-lines-form]").elements["lines[0][quantity]"].value==="6.000"'),'draft edit modal restores the saved line quantity');
+    await evaluate('const editForm=document.querySelector("[data-lines-form]");editForm.elements["lines[0][quantity]"].value="7.500";editForm.querySelector("button[value=edit]").click();true');
+    await confirmOperation();
+    await recordReady('article.panel');
+    checked(await evaluate('document.querySelector("#record-dialog").dataset.url')===receiptDetail,'draft edit retains the original document');
+    await clickRecord('button[value=post]');
+    await confirmOperation();
+    await until(()=>evaluate('document.querySelector("#record-dialog article.panel")?.innerText.includes("POSTED")'),'Receipt posting did not complete');
+    checked(await evaluate('document.querySelector("#record-dialog").dataset.url')===receiptDetail,'same receipt reached posted status in the modal');
+    await clickRecord('button[value=print]');
+    await recordReady('.dialog-paper-tools');
+    checked(await evaluate('document.querySelector("#record-dialog").dataset.paper==="landscape" && document.querySelector(".dialog-paper-tools").nextElementSibling.shadowRoot.querySelector(".ruled").textContent.includes("7.5")'),'posted receipt opens as a landscape paper preview inside the record modal');
+    await clickRecord('a[href*="format=prepare"]');
+    await recordReady('input[name^=fields]');
+    await evaluate('const fields=document.querySelector("#record-dialog form");fields.elements["fields[Invoice No.]"].value="MODAL-INVOICE";fields.requestSubmit();true');
+    await recordReady('.dialog-paper-tools');
+    checked(await evaluate('document.querySelector(".dialog-paper-tools").nextElementSibling.shadowRoot.textContent.includes("MODAL-INVOICE")'),'paper-only edits return to the completed modal preview');
+    const modalPdf=await evaluate('fetch(document.querySelector(".dialog-paper-tools a[href*=\'format=pdf\']").href).then(r=>r.headers.get("content-type"))');
+    checked(modalPdf==='application/pdf','completed modal offers the corresponding PDF');
+    await navigate('modules/stock-balance/index.php');
+    const materialBalances = await evaluate(`Array.from(document.querySelectorAll('.balance-by-material tbody tr'),
+        row => Array.from(row.cells, cell => cell.innerText.trim()))`);
+    const wire = materialBalances.find(row => row[0] === code);
+    const unused = materialBalances.find(row => row[0] === importCode);
+    checked(wire?.slice(3,6).join(',') === '107.500,3.125,110.625',
+        'stock balance combines posted quantities across warehouses and conditions');
+    checked(unused?.slice(3,6).join(',') === '0.000,0.000,0.000',
+        'stock balance includes catalog materials with no stock movements');
+    const unitTotals = await evaluate(`Array.from(document.querySelectorAll('.balance-by-unit tbody tr'),
+        row => Array.from(row.cells, cell => cell.innerText.trim()))`);
+    checked(unitTotals.some(row => row[0] === username.slice(8) && row[3] === '110.625')
+        && unitTotals.some(row => row[0] === 'PC' && row[3] === '1.000'), 'stock balance totals are grouped by unit');
+    await navigate('modules/stock-balance/index.php?q='+encodeURIComponent(code));
+    checked(await evaluate("document.querySelectorAll('.balance-by-material tbody tr').length === 1 && document.querySelectorAll('.balance-by-unit tbody tr').length === 1"),
+        'material search filters both the balance list and unit totals');
+    await evaluate('document.querySelector(".balance-by-material a[data-open-dialog]").click(); true');
+    await recordReady('table');
+    checked(await evaluate('document.querySelector("#record-dialog").innerText.includes("DAMAGED")'),
+        'material details show the warehouse and condition breakdown');
     await navigate('modules/materials/index.php?id='+ids.material);
     checked(await evaluate('document.querySelector("main").innerText.includes("107.500")'),'posted quantity updates the displayed warehouse balance');
-    const modules=(await fs.readdir(path.join(site,'modules'),{withFileTypes:true})).filter(v=>v.isDirectory()).map(v=>v.name);
+    await navigate('modules/materials/index.php?edit=1');
+    checked(await evaluate('document.querySelector("main").innerText.includes("Bin card details") && document.querySelector("main").innerText.includes("Stock No.")'),'material entry uses the bin card fields');
+    await navigate('modules/materials/bin-card.php?format=print&id='+ids.material+'&warehouse_id='+ids.warehouse);
+    checked(await evaluate('document.querySelector(".ruled").innerText.includes("Receipts") && document.querySelector(".ruled").innerText.includes("107.500")'),'printed bin card shows the posted running balance');
+    await navigate('modules/reports/forms.php');
+    checked(await evaluate('document.querySelectorAll(\'select[name="template"] option[value]:not([value=""])\').length === 8'),'all eight blank paper forms are available');
+    await evaluate('const f=document.querySelector("main form");f.elements.template.value="credit";f.querySelector("button[value=print]").click();true');
+    await until(()=>evaluate('document.querySelector(".paper-sheet h1")?.textContent==="Material Credit Ticket"'),'blank form selection did not open');
+    checked(await evaluate('!!document.querySelector(".write-row") && !document.querySelector(".document-status")'),'blank credit ticket has writing rows and no transaction status');
+    const receiptPaper='modules/reports/document.php?type=RECEIPT&template=receiving&id='+ids.receipt;
+    await navigate(receiptPaper+'&format=prepare');
+    await evaluate('const p=document.querySelector("main form");p.elements["fields[Invoice No.]"].value="QA-PRINT-19";p.querySelector("input[name$=\'[delivered]\']").value="105";p.requestSubmit();true');
+    await until(()=>evaluate('document.querySelector(".paper-sheet")?.innerText.includes("QA-PRINT-19")'),'supplementary paper fields did not reach the print preview');
+    checked(await evaluate('document.querySelector(".ruled tbody tr").innerText.includes("105") && document.querySelector(".ruled tbody tr").innerText.includes("100")'),'receipt preview retains separate delivery and accepted amounts');
+    const pdfResponse=await evaluate('fetch(document.querySelector(".paper-tools a:last-child").href).then(async r=>[r.status,r.headers.get("content-type"),new TextDecoder().decode((await r.arrayBuffer()).slice(0,5))])');
+    checked(pdfResponse[0]===200 && pdfResponse[1]==='application/pdf' && pdfResponse[2]==='%PDF-','annotated paper preview downloads as a PDF');
+    await navigate('modules/reports/index.php?report=inventory-summary&format=print');
+    checked(await evaluate('!!document.querySelector(".letterhead img") && document.querySelector(".paper-sheet").innerText.includes("Insulated wire")'),'filtered report uses CELCO letterhead and actual material rows');
+    await navigate('modules/reports/index.php');
+    await evaluate('document.querySelector("main a[href$=\'workbooks.php\']").click()');
+    await until(()=>evaluate('document.querySelector("main")?.innerText.includes("No monthly workbooks have been loaded")'),'Reports did not open the empty workbook library');
+    await fs.mkdir(path.join(site,'cli'));
+    const loader = path.join(site,'cli/load-monthly-workbooks.php');
+    await fs.copyFile(path.join(root,'cli/load-monthly-workbooks.php'),loader);
+    const loaded = spawnSync(php,[loader,path.join(temp,'warehouse.xlsx'),path.join(temp,'office.xlsx')],{encoding:'utf8',windowsHide:true});
+    if (loaded.status !== 0) throw new Error('Monthly workbook load failed. '+loaded.stderr);
+    await navigate('modules/reports/workbooks.php');
+    checked(await evaluate('document.querySelector("main").innerText.includes("1,234.56")'),'workbook recap displays the saved closing amount');
+    await navigate('modules/reports/workbooks.php?view=meters&q=QA-001');
+    checked(await evaluate('document.querySelector("main tbody").innerText.includes("QA-001")'),'meter register finds a serial by its source value');
+    await navigate('modules/reports/workbooks.php?view=materials&q=Workbook');
+    checked(await evaluate('document.querySelector("main tbody").innerText.includes("30.86")'),'material search formats closing amounts');
+    await evaluate('document.querySelector("main tbody a").click();true');
+    await recordReady('a[href*="source_book"]');
+    checked(await evaluate('document.querySelector("#record-dialog").innerText.includes("30.864")'),'row detail preserves the full saved amount');
+    const workbookPdf = await evaluate('fetch(document.querySelector("#record-dialog a[href*=\'format=pdf\']").href).then(async r=>new TextDecoder().decode((await r.arrayBuffer()).slice(0,5)))');
+    checked(workbookPdf==='%PDF-','workbook row downloads as a PDF');
+    await clickRecord('a[href*="source_book"]');
+    await recordReady('input[name=reorder_level]');
+    checked(await evaluate('document.querySelector("#record-dialog input[name=name]").value==="Workbook test item" && document.querySelector("#record-dialog input[name=reorder_level]").value==="5"'),'adding a catalog material copies the selected row’s name and reorder level');
+    await viewport(320,640);
+    await navigate('modules/reports/workbooks.php?view=materials');
+    checked(await evaluate(`(() => {
+        const wrap = document.querySelector('main .table-wrap');
+        const action = wrap.querySelector('tbody .row-actions a').getBoundingClientRect();
+        return wrap.scrollWidth <= wrap.clientWidth + 1 && action.left >= 0 && action.right <= innerWidth && action.height >= 44;
+    })()`), '320px workbook report fits each row and its Open action');
+    await navigate(receiptPaper + '&format=print');
+    checked(await evaluate(`(() => {
+        const area = document.querySelector('.paper-table-scroll');
+        area.scrollLeft = area.scrollWidth;
+        return document.querySelector('.paper-sheet').getBoundingClientRect().right <= innerWidth
+            && area.scrollLeft > 0 && area.querySelector('th:last-child').getBoundingClientRect().right <= innerWidth;
+    })()`), '320px receiving preview fits the phone and its last column can be reached');
+    await navigate('modules/serials/index.php?id='+ids.serial);
+    checked(await evaluate(`(() => {
+        const area = document.querySelector('.dt-layout-table > div');
+        const head = area.querySelector('th:last-child');
+        area.scrollLeft = area.scrollWidth;
+        head.click();
+        return area.scrollLeft > 0 && head.getBoundingClientRect().right <= innerWidth
+            && document.querySelector('.dt-search input').getBoundingClientRect().right <= innerWidth;
+    })()`), '320px serial history scrolls inside its table with search and sorting available');
+    const modules=(await fs.readdir(path.join(site,'modules'),{withFileTypes:true}))
+        .filter(v=>v.isDirectory() && !['roles','audit-logs'].includes(v.name)).map(v=>v.name);
     const variants={
         materials:['?edit=1','?id='+ids.material,'?id='+ids.material+'&edit=1'],
         categories:['?edit=1','?id='+ids.category],warehouses:['?id='+ids.warehouse],departments:['?id='+ids.department],
         'stock-in':['?type=RECEIPT&new=1','?type=RECEIPT&id='+ids.receipt],
         'stock-out':['?new=1'],returns:['?new=1'],transfers:['?new=1'],adjustments:['?new=1'],disposals:['?new=1'],
+        'stock-transactions':['?type=RECEIPT','?type=RECEIPT&new=1','?type=RECEIPT&id='+ids.receipt,'?type=ADJUSTMENT&new=1'],
         requisitions:['?new=1','?id='+ids.request],'stock-counts':['?id='+ids.count,'?id='+ids.count+'&print=1'],
-        users:['?new=1','?id='+ids.actor],roles:['?new=1','?id='+ids.role],
+        serials:['?id='+ids.serial],
+        users:['?new=1','?id='+ids.actor],
     };
     const routes=modules.flatMap(name=>['',...(variants[name]||[])].map(part=>'modules/'+name+'/index.php'+part));
-    for (const width of [390,1366]) {
+    for (const width of [320,390,768,1366]) {
         await viewport(width,width===390?844:900);
         let good=0;
         for (const route of routes) {

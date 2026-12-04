@@ -5,7 +5,7 @@ function layout_sidebar(string $module, array $navigation): void
 {
     $groups = [];
     foreach ($navigation as $key => $item) {
-        if (empty($item['permission']) || can($item['permission'])) {
+        if (empty($item['permission']) || can_any((array)$item['permission'])) {
             $groups[$item['group'] ?: 'Workspace'][$key] = $item;
         }
     }
@@ -20,8 +20,12 @@ function layout_sidebar(string $module, array $navigation): void
     </div>
     <nav class="sidebar-nav" aria-label="Workspace sections">
     <?php foreach ($groups as $heading => $items): ?>
-        <div class="nav-group">
-            <div class="nav-group-label"><?= e($heading) ?></div>
+        <details class="nav-group"<?= in_array($module, array_keys($items), true) ? ' open' : '' ?>>
+            <summary class="nav-group-label" aria-label="<?= e($heading) ?>">
+                <span><?= e($heading) ?></span>
+                <i class="bi bi-chevron-down" aria-hidden="true"></i>
+            </summary>
+            <div class="nav-group-items">
             <?php foreach ($items as $key => $item):
                 $icon = preg_replace('/^bi[- ](?:bi-)?/', '', $item['icon'] ?? 'grid');
                 ?>
@@ -30,7 +34,8 @@ function layout_sidebar(string $module, array $navigation): void
                     <span><?= e($item['label']) ?></span>
                 </a>
             <?php endforeach; ?>
-        </div>
+            </div>
+        </details>
     <?php endforeach; ?>
     </nav>
 </aside>

@@ -94,6 +94,14 @@ foreach ($definitions as $slug => $definition) {
     for ($i=0; $i<$statement->columnCount(); ++$i) $keys[] = $statement->getColumnMeta($i)['name'];
     checked($keys===array_keys($definition['columns']), "schema and allowed filters for $slug");
 }
+$auditReport = $definitions['audit-trail'];
+$auditAction = 'REPORT_SEARCH_' . $tag;
+audit($auditAction, 'report_fixture', null, ['marker' => $tag], $actor);
+$searchTerms = array_map(static fn($column)=>"$column LIKE ?", $auditReport['filters']['q']);
+$auditRows = rows(str_replace('/*FILTERS*/',' AND (' . implode(' OR ', $searchTerms) . ')',$auditReport['sql']),
+    array_fill(0, count($searchTerms), '%' . $auditAction . '%'));
+checked(count($auditRows)===1 && $auditRows[0]['action']===$auditAction && $auditRows[0]['details']!==null,
+    'audit trail report searches events and includes details');
 $department = catalog_save('departments',['code'=>$tag,'name'=>'Report department']);
 $employee = catalog_save('employees',['employee_no'=>$tag,'full_name'=>'Report employee','department_id'=>$department]);
 $project = catalog_save('projects',['project_code'=>$tag,'name'=>'Report project','department_id'=>$department,'status'=>'ACTIVE']);

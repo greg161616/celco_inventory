@@ -1,0 +1,57 @@
+# CELCO Material Inventory Management System
+
+CELCO IMS records the receipt, issue, return, transfer, count and disposal of electrical materials for Camotes Electric Cooperative, Inc. The application runs directly in this workspace under Apache and native PHP. It uses the existing `celco_ims` schema and the PDO connection exported by `config/db.php`.
+
+## Run on XAMPP
+
+1. Use PHP 8.2 or a compatible newer PHP 8.x release, Composer 2, Apache and MariaDB or MySQL with working InnoDB, enforced checks and the supplied views. Verification used PHP 8.2.12 and MariaDB 10.4.32. Enable PDO MySQL, BCMath, mbstring, GD, fileinfo, ZIP and the XML extensions required by Composer.
+2. Place the project in `C:\xampp\htdocs\inventory-management`. Keep the existing `config/db.php`. Its PDO instance must be named `$pdo` and use UTF-8, exception mode and native prepared statements. Keep a secure copy of the site-specific configuration for installations from source.
+3. From the project root, run the following commands when installing dependencies. The checked-out workspace already has the runtime packages and locally served browser libraries.
+
+   ```powershell
+   composer install --no-dev --prefer-dist --optimize-autoloader
+   composer check-platform-reqs --no-dev
+   ```
+
+4. Start Apache and MySQL from the XAMPP Control Panel. Make `storage/logs` and `storage/uploads` writable by Apache. Enable Apache overrides for this application so its access controls take effect.
+5. Open [CELCO IMS on XAMPP](http://localhost/inventory-management/). Sign in with your assigned account. On an installation with no active administrator, the server operator can create the first account from an interactive terminal.
+
+   ```powershell
+   C:\xampp\php\php.exe cli\create-admin.php
+   ```
+
+   Enter a username and a password of 12–72 bytes at the prompts. Once an active administrator exists, manage additional accounts through **Users**. The existing optional token-gated setup page requires an operator-provisioned secret and closes when an active administrator exists. The CLI works without configuring this feature.
+
+6. Set company and report details in **Settings**. Add departments, employees, warehouses and materials before entering a receiving or opening document. The base path is detected from the Apache document root. Set `CELCO_BASE_PATH` to the URL path prefix, for example `/stores`, when using a virtual directory or reverse proxy with a different prefix.
+
+## Project layout
+
+| Directory | Responsibility |
+| --- | --- |
+| `config/` | Database connection and request bootstrap |
+| `includes/` | Session and permission checks, validation, inventory posting, counts, requisitions, reporting and spreadsheet functions |
+| `modules/` | Feature entry points and forms |
+| `layouts/`, `assets/` | Shared interface, CELCO branding, local styles, scripts and browser libraries |
+| `auth/`, `cli/` | Sign-in, account maintenance and operator setup |
+| `api/` | Authenticated lookups, stock availability, requisition loading, dashboard and notifications, plus the company logo |
+| `database/migrations/` | Reserved for separately reviewed migrations |
+| `storage/` | Protected application logs, upload and export directories |
+| `tests/` | Independent MariaDB fixture, PHP integration suites and browser acceptance suite |
+| `vendor/` | Locked Composer runtime dependencies |
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Database connection failed | Start MariaDB. Verify the local connection settings, database name and service account in `config/db.php`. |
+| Blank page or operation failed | Check `storage/logs/application.log` and Apache's error log. Confirm PHP version, extensions, writable directories and Composer dependencies. |
+| Access denied | An administrator can check the assigned role and its database permission grants. Department requesters also need a linked employee. |
+| Form expired | Refresh the page, sign in again if necessary, and submit the current form. |
+| Missing styles or incorrect links | Check `CELCO_BASE_PATH`, the Apache document root and the local `assets/lib` directory. |
+| Posting rejected | Open the draft. Check warehouse, condition, remaining approved quantity, serials and available stock. Use the reconciliation report for a ledger mismatch. |
+| Export too large | Narrow the report filters, use CSV for large datasets or download material workbooks in batches. |
+
+## Operating documents
+
+Read the [user manual](USER_MANUAL.md) for workflows, the [deployment guide](DEPLOYMENT.md) for hosting and backup, the [database reference](DATABASE_REFERENCE.md) for the inspected schema, and the [test guide](TESTING.md) for reproducible acceptance checks. The [progress record](DEVELOPMENT_PROGRESS.md) and [changelog](CHANGELOG.md) describe delivery status and remaining operator decisions.
+

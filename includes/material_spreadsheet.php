@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
@@ -53,13 +54,19 @@ function validate_material_workbook_archive(string $path): array
                     throw new DomainException('The worksheet XML is invalid.');
                 }
                 $reader = XMLReader::XML($xml, null, LIBXML_NONET);
-                if (!$reader) throw new DomainException('The worksheet XML is invalid.');
+                if (!$reader) {
+                    throw new DomainException('The worksheet XML is invalid.');
+                }
                 $coordinate = null;
                 $cells = 0;
                 while ($reader->read()) {
-                    if ($reader->nodeType !== XMLReader::ELEMENT) continue;
+                    if ($reader->nodeType !== XMLReader::ELEMENT) {
+                        continue;
+                    }
                     if ($reader->localName === 'c') {
-                        if (++$cells > 12500) throw new DomainException('The worksheet contains too many cells.');
+                        if (++$cells > 12500) {
+                            throw new DomainException('The worksheet contains too many cells.');
+                        }
                         $coordinate = in_array($reader->getAttribute('t'), [null,'n'], true) ? $reader->getAttribute('r') : null;
                     } elseif ($reader->localName === 'v' && $coordinate !== null) {
                         // PHP's numeric-cell reader can round large exact decimals to its float precision.
@@ -113,7 +120,7 @@ function read_material_workbook(string $path, array $columns, array $required = 
     }
     try {
         $sheet = $workbook->getSheet(0);
-        $normalize = static fn(string $s): string => mb_strtolower(trim($s));
+        $normalize = static fn (string $s): string => mb_strtolower(trim($s));
         $aliases = [];
         foreach ($columns as $key => $label) {
             $aliases[$normalize($label)] = $key;
@@ -158,7 +165,7 @@ function read_material_workbook(string $path, array $columns, array $required = 
             if ($line === 1 && array_diff($required, $mapping)) {
                 throw new DomainException('The workbook is missing required columns: ' . implode(', ', array_diff($required, $mapping)) . '.');
             }
-            if ($line !== 1 && array_filter($row, static fn($v) => $v !== '')) {
+            if ($line !== 1 && array_filter($row, static fn ($v) => $v !== '')) {
                 $result[$line] = $row;
             }
         }
@@ -174,9 +181,9 @@ function read_material_workbook(string $path, array $columns, array $required = 
 function material_workbook_columns(): array
 {
     return [
-        'material_code'=>'Material code', 'name'=>'Material name', 'specification'=>'Specifications',
-        'category'=>'Category', 'unit'=>'Unit code', 'reorder_level'=>'Minimum stock',
-        'is_serialized'=>'Serial tracking', 'is_active'=>'Active',
+        'material_code' => 'Material code', 'name' => 'Material name', 'specification' => 'Specifications',
+        'category' => 'Category', 'unit' => 'Unit code', 'reorder_level' => 'Minimum stock',
+        'is_serialized' => 'Serial tracking', 'is_active' => 'Active',
     ];
 }
 
@@ -202,11 +209,11 @@ function material_import_plan(array $input, string $mode): array
                 CONVERT(? USING utf8mb4) COLLATE utf8mb4_unicode_ci AS category, CONVERT(? USING utf8mb4) COLLATE utf8mb4_unicode_ci AS unit';
             array_push($bindings, $line, $record['material_code'] ?? '', $record['category'] ?? '', $record['unit'] ?? '');
         }
-        $oldFields = implode(', ', array_map(static fn($key) => "m.$key AS old_$key", $fields));
-        $used = implode(' OR ', array_map(static fn($table) =>
+        $oldFields = implode(', ', array_map(static fn ($key) => "m.$key AS old_$key", $fields));
+        $used = implode(' OR ', array_map(static fn ($table) =>
             "EXISTS(SELECT 1 FROM $table used_row WHERE used_row.material_id=m.id)", [
-            'inventory_stocks','material_serials','stock_document_lines','stock_count_items','requisition_items',
-        ]));
+                'inventory_stocks','material_serials','stock_document_lines','stock_count_items','requisition_items',
+            ]));
         $references = rows("SELECT sheet.line_no, HEX(WEIGHT_STRING(sheet.code)) AS code_key,
             c.id AS category_id, c.is_active AS active_category, u.id AS unit_id, m.id AS existing_id, $oldFields,
             ($used) AS material_used FROM (" . implode(' UNION ALL ', $selects) . ') sheet
@@ -219,8 +226,8 @@ function material_import_plan(array $input, string $mode): array
             foreach ($fields as $key) {
                 $old[$key] = $ref['old_' . $key];
             }
-            $entry = ['id'=>(int) $ref['existing_id'], 'category_id'=>(int) $ref['category_id'],
-                'unit_id'=>(int) $ref['unit_id'], 'error'=>'', 'data'=>[], 'action'=>''];
+            $entry = ['id' => (int) $ref['existing_id'], 'category_id' => (int) $ref['category_id'],
+                'unit_id' => (int) $ref['unit_id'], 'error' => '', 'data' => [], 'action' => ''];
             $entry['version'] = hash('sha256', serialize([$entry['id'],$old,$entry['category_id'],$ref['active_category'],$entry['unit_id']]));
             try {
                 ensure(!isset($seen[$ref['code_key']]), 'Material code is repeated in this workbook.');
@@ -229,23 +236,27 @@ function material_import_plan(array $input, string $mode): array
                 ensure($entry['category_id'] > 0, 'Choose an existing category by name.');
                 ensure($entry['unit_id'] > 0, 'Choose an existing unit code.');
                 $data = [
-                    'material_code'=>string_value($record['material_code'] ?? '',50),
-                    'name'=>string_value($record['name'] ?? '',150),
-                    'specification'=>string_value($record['specification'] ?? '',6000,false),
-                    'category_id'=>$entry['category_id'], 'unit_id'=>$entry['unit_id'],
-                    'reorder_level'=>decimal_value(($record['reorder_level'] ?? '') === '' ? '0' : $record['reorder_level']),
-                    'is_serialized'=>(int) choice((string) (($record['is_serialized'] ?? '') === '' ? '0' : $record['is_serialized']), ['0','1']),
-                    'is_active'=>(int) choice((string) (($record['is_active'] ?? '') === '' ? '1' : $record['is_active']), ['0','1']),
+                    'material_code' => string_value($record['material_code'] ?? '', 50),
+                    'name' => string_value($record['name'] ?? '', 150),
+                    'specification' => string_value($record['specification'] ?? '', 6000, false),
+                    'category_id' => $entry['category_id'], 'unit_id' => $entry['unit_id'],
+                    'reorder_level' => decimal_value(($record['reorder_level'] ?? '') === '' ? '0' : $record['reorder_level']),
+                    'is_serialized' => (int) choice((string) (($record['is_serialized'] ?? '') === '' ? '0' : $record['is_serialized']), ['0','1']),
+                    'is_active' => (int) choice((string) (($record['is_active'] ?? '') === '' ? '1' : $record['is_active']), ['0','1']),
                 ];
                 $changed = false;
                 foreach ($data as $key => $value) {
-                    if ((string) $value !== (string) $old[$key]) $changed = true;
+                    if ((string) $value !== (string) $old[$key]) {
+                        $changed = true;
+                    }
                 }
                 $entry['action'] = $entry['id'] ? ($changed ? 'Update' : 'Unchanged') : 'Create';
                 if ($entry['action'] !== 'Unchanged') {
                     ensure((bool) $ref['active_category'], 'An active category is required to save this material.');
-                    ensure(!$ref['material_used'] || ($old['unit_id'] == $data['unit_id'] && $old['is_serialized'] == $data['is_serialized']),
-                        'Unit and serial tracking are locked after inventory use.');
+                    ensure(
+                        !$ref['material_used'] || ($old['unit_id'] == $data['unit_id'] && $old['is_serialized'] == $data['is_serialized']),
+                        'Unit and serial tracking are locked after inventory use.'
+                    );
                 }
                 $entry['data'] = $data;
             } catch (InputError $error) {
@@ -264,11 +275,11 @@ function commit_material_import(array $input, string $mode, array $expected): ar
 {
     return atomic(function () use ($input, $mode, $expected) {
         $prior = material_import_plan($input, $mode);
-        foreach (['categories'=>'category_id','units'=>'unit_id','materials'=>'id'] as $table => $key) {
+        foreach (['categories' => 'category_id','units' => 'unit_id','materials' => 'id'] as $table => $key) {
             lock_rows($table, array_column($prior, $key));
         }
         $locked = material_import_plan($input, $mode);
-        $counts = ['Create'=>0, 'Update'=>0, 'Unchanged'=>0];
+        $counts = ['Create' => 0, 'Update' => 0, 'Unchanged' => 0];
         foreach ($locked as $line => $item) {
             ensure($item['error'] === '', "Row $line: " . $item['error']);
             ensure(($expected[$line] ?? '') === $item['version'], "Row $line changed after preview. Upload the workbook again.");
@@ -277,7 +288,7 @@ function commit_material_import(array $input, string $mode, array $expected): ar
             }
             ++$counts[$item['action']];
         }
-        audit('IMPORT','materials',null,['rows'=>count($input),'changes'=>$counts]);
+        audit('IMPORT', 'materials', null, ['rows' => count($input),'changes' => $counts]);
         return $counts;
     });
 }

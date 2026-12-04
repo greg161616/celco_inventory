@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/config/app.php';
 $template = ($_GET['template'] ?? '') === '1';
@@ -15,8 +16,13 @@ if ($batch !== null) {
 }
 try {
     $records = $template ? [] : run_sql($sql);
-    download_table('xlsx', $template ? 'Material import template' : 'CELCO material catalog', $columns, $records,
-        ['generated_by'=>$actor['username'], 'template'=>true]);
+    download_table(
+        'xlsx',
+        $template ? 'Material import template' : 'CELCO material catalog',
+        $columns,
+        $records,
+        ['generated_by' => $actor['username'], 'template' => true]
+    );
 } catch (DomainException $error) {
     throw new InputError('The catalog exceeds the workbook size limit. Open Import Excel to download batches of 500 materials.', 0, $error);
 }

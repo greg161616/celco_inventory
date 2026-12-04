@@ -6,8 +6,6 @@
     const toggle = document.querySelector('[data-menu-toggle]');
     const overlay = document.querySelector('.sidebar-overlay');
     const mobile = window.matchMedia('(max-width: 900px)');
-    const confirmedForms = new WeakSet();
-    const busyForms = new WeakSet();
     const tones = ['info', 'success', 'warning', 'danger'];
     const colors = ['#0057b8', '#edb400', '#258375', '#64748b', '#a85b18', '#5472a4', '#704997'];
 
@@ -99,61 +97,49 @@
         if (tone !== 'danger') window.setTimeout(() => item.remove(), 8000);
     }
 
-    function initForms() {
-        document.addEventListener('submit', async event => {
-            const form = event.target;
-            if (!(form instanceof HTMLFormElement) || event.defaultPrevented) return;
-            const submitter = event.submitter;
-            const prompt = submitter?.dataset.confirm || form.dataset.confirm;
-            if (busyForms.has(form)) {
+    function confirmAction(title, detail = '', destructive = false, label = 'Confirm') {
+        const dialog = document.querySelector('#decision-dialog');
+        if (!dialog || typeof dialog.showModal !== 'function') return Promise.resolve(window.confirm(title));
+        const heading = dialog.querySelector('#decision-title');
+        const description = dialog.querySelector('#decision-detail');
+        const accept = dialog.querySelector('[data-accept]');
+        if (dialog.open) return Promise.resolve(false);
+        heading.textContent = title;
+        description.textContent = detail;
+        description.hidden = !detail;
+        accept.textContent = label;
+        accept.className = 'btn ' + (destructive ? 'btn-danger' : 'btn-primary');
+        return new Promise(resolve => {
+            const listeners = new AbortController();
+            const finish = accepted => {
+                listeners.abort();
+                if (dialog.open) dialog.close();
+                resolve(accepted);
+            };
+            dialog.addEventListener('submit', event => {
                 event.preventDefault();
-                return;
-            }
-            if (prompt && !confirmedForms.has(form)) {
+                finish(event.submitter === accept);
+            }, {signal:listeners.signal});
+            dialog.addEventListener('cancel', event => {
                 event.preventDefault();
-                busyForms.add(form);
-                try {
-                    const accepted = window.Swal
-                        ? (await window.Swal.fire({
-                            titleText: prompt, icon: 'question', showCancelButton: true, focusCancel: true,
-                            confirmButtonText: 'Confirm', cancelButtonText: 'Cancel', buttonsStyling: false,
-                            customClass: {confirmButton: 'btn btn-primary', cancelButton: 'btn btn-light'}
-                        })).isConfirmed
-                        : window.confirm(prompt);
-                    busyForms.delete(form);
-                    if (accepted) {
-                        confirmedForms.add(form);
-                        submitter ? form.requestSubmit(submitter) : form.requestSubmit();
-                    }
-                } finally {
-                    busyForms.delete(form);
-                    confirmedForms.delete(form);
+                finish(false);
+            }, {signal:listeners.signal});
+            dialog.addEventListener('keydown', event => {
+                if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    finish(false);
                 }
-                return;
-            }
-            confirmedForms.delete(form);
-            if (form.method.toLowerCase() !== 'post' || form.target === '_blank') return;
-            busyForms.add(form);
-            // Native form data must retain the name/value of the clicked action button.
-            window.setTimeout(() => {
-                if (event.defaultPrevented) { busyForms.delete(form); return; }
-                form.querySelectorAll('button[type="submit"],button:not([type]),input[type="submit"]').forEach(button => {
-                    if (!button.disabled) { button.disabled = true; button.dataset.submitting = '1'; }
-                });
-                form.setAttribute('aria-busy', 'true');
-            }, 0);
+            }, {signal:listeners.signal});
+            dialog.showModal();
+            dialog.querySelector('[value="cancel"]').focus();
         });
-        window.addEventListener('pageshow', () => {
-            document.querySelectorAll('form[aria-busy="true"]').forEach(form => {
-                form.removeAttribute('aria-busy');
-                busyForms.delete(form);
-                form.querySelectorAll('[data-submitting]').forEach(button => {
-                    button.disabled = false;
-                    delete button.dataset.submitting;
-                });
-            });
+    }
+
+    function initForms() {
+        document.addEventListener('click', event => {
+            if (event.target.closest('[data-print]')) window.print();
         });
-        document.querySelectorAll('[data-print]').forEach(button => button.addEventListener('click', () => window.print()));
         document.querySelectorAll('[data-flash]').forEach(message => {
             toast(message.textContent.trim(), message.dataset.flash);
             message.hidden = true;
@@ -274,7 +260,7 @@
         });
     }
 
-    window.CelcoUI = Object.freeze({fetchJSON, toast});
+    window.CelcoUI = Object.freeze({fetchJSON, toast, confirm: confirmAction});
     document.addEventListener('change',async event=>{
         const department=event.target;
         if(department.name!=='department_id') return;

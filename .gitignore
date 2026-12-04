@@ -4,5 +4,6 @@
 /storage/logs/*
 /storage/exports/*
 /storage/uploads/*
+/storage/workbooks/
 !/storage/**/.htaccess
 

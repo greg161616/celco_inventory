@@ -113,9 +113,21 @@ if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
             }
         }
         if ($action === 'shutdown') {
+            $pidFile = $target->query('SELECT @@pid_file')->fetchColumn();
+            $datadir = realpath($target->query('SELECT @@datadir')->fetchColumn());
+            $pidPath = realpath($pidFile) ?: realpath($datadir . DIRECTORY_SEPARATOR . $pidFile);
+            if (!$pidPath || strcasecmp(dirname($pidPath), $datadir) !== 0) {
+                throw new RuntimeException('Unexpected PID file for the disposable server.');
+            }
+            $pid = trim(file_get_contents($pidPath));
+            if (!ctype_digit($pid) || (int)$pid < 1) {
+                throw new RuntimeException('Invalid test server PID.');
+            }
             $target->exec('SHUTDOWN');
+            echo $pid . PHP_EOL;
         } else {
             seed_fixture($target);
+            echo 'INITIALIZED' . PHP_EOL;
         }
     } catch (Throwable $e) {
         fwrite(STDERR, $e->getMessage() . PHP_EOL);

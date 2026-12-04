@@ -29,7 +29,7 @@ function layout_navbar(string $title, string $module, array $navigation): void
                 <div class="dropdown-menu dropdown-menu-end notification-menu">
                     <h2 class="dropdown-header">Notifications</h2>
                     <div class="notification-items" aria-live="polite"></div>
-                    <a class="dropdown-item notification-history" href="<?= e(app_url('modules/notifications/index.php')) ?>">View notification history <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
+                    <a class="dropdown-item notification-history" data-open-dialog aria-haspopup="dialog" href="<?= e(app_url('modules/notifications/index.php')) ?>">View notification history <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
                 </div>
             </div>
         <?php endif; ?>
@@ -40,10 +40,10 @@ function layout_navbar(string $title, string $module, array $navigation): void
                 <i class="bi bi-chevron-down" aria-hidden="true"></i>
             </button>
             <div class="dropdown-menu dropdown-menu-end">
-                <a class="dropdown-item" href="<?= e(app_url('auth/password.php')) ?>"><i class="bi bi-key" aria-hidden="true"></i>Change password</a>
+                <a class="dropdown-item" data-open-dialog aria-haspopup="dialog" href="<?= e(app_url('auth/password.php')) ?>"><i class="bi bi-key" aria-hidden="true"></i>Change password</a>
                 <form action="<?= e(app_url('auth/logout.php')) ?>" method="post">
                     <?= csrf_field() ?>
-                    <button class="dropdown-item" type="submit"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>Sign out</button>
+                    <button class="dropdown-item" type="submit" data-confirm="Sign out?"><i class="bi bi-box-arrow-right" aria-hidden="true"></i>Sign out</button>
                 </form>
             </div>
         </div>

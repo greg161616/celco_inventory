@@ -1,4 +1,5 @@
 <?php
+
 declare(strict_types=1);
 
 use Dompdf\Dompdf;
@@ -86,7 +87,7 @@ function write_report_workbook($stream, array $columns, iterable $rows, array $p
 
 function write_report_pdf($stream, array $columns, iterable $rows, array $preamble, string $footer): void
 {
-    $escape = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    $escape = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $html = '<html><head><meta charset="UTF-8"><style>@page{margin:32pt 28pt 45pt}
         body{font:9pt "DejaVu Sans",sans-serif;color:#1e293b}h1{font-size:15pt;color:#003366}
         p{margin:2pt 0}table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:12pt}
@@ -162,7 +163,9 @@ function download_table(string $format, string $title, array $columns, iterable 
     if (!$metadata['template'] && $format !== 'pdf' && $closing) {
         $rows = (static function (iterable $data, string $firstColumn, array $closing): Generator {
             yield from $data;
-            foreach ($closing as $line) yield [$firstColumn=>$line];
+            foreach ($closing as $line) {
+                yield [$firstColumn => $line];
+            }
         })($rows, array_key_first($columns), $closing);
     }
     $stream = tmpfile();

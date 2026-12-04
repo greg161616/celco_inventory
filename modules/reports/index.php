@@ -1,11 +1,13 @@
 <?php
+
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/config/app.php';
 require_once APP_ROOT . '/includes/report_definitions.php';
 
-$actor = require_permission('reports.view');
+$actor = require_user();
 $definitions = report_definitions();
-$slug = choice($_GET['report'] ?? 'inventory-summary', array_keys($definitions));
+$defaultReport = can('reports.view') ? 'inventory-summary' : 'audit-trail';
+$slug = choice($_GET['report'] ?? $defaultReport, array_keys($definitions));
 $report = $definitions[$slug];
 require_permission($report['permission']);
 $base = 'modules/reports/index.php';
@@ -29,8 +31,8 @@ $statuses = match ($slug) {
     'serial-tracking' => ['PENDING','IN_STOCK','ISSUED','DISPOSED'],
     default => ['DRAFT','POSTED','CANCELLED'],
 };
-$enums = ['status'=>['Status',$statuses],'stock_condition'=>['Condition',['GOOD','DAMAGED','DEFECTIVE','SCRAP']],
-    'document_type'=>['Transaction type',['OPENING','RECEIPT','ISSUE','RETURN','TRANSFER','ADJUSTMENT','DISPOSAL','REVERSAL']]];
+$enums = ['status' => ['Status',$statuses],'stock_condition' => ['Condition',['GOOD','DAMAGED','DEFECTIVE','SCRAP']],
+    'document_type' => ['Transaction type',['OPENING','RECEIPT','ISSUE','RETURN','TRANSFER','ADJUSTMENT','DISPOSAL','REVERSAL']]];
 foreach ($report['filters'] as $key => $expression) {
     if ($key === 'date') {
         foreach (['from','to'] as $bound) {
@@ -43,6 +45,18 @@ foreach ($report['filters'] as $key => $expression) {
         }
         if (isset($params['from'], $params['to'])) {
             ensure($params['to'] >= $params['from'], 'End date must be on or after the start date.');
+        }
+    } elseif ($key === 'q') {
+        $query = string_value($_GET['q'] ?? '', 100, false);
+        if ($query !== null) {
+            $params['q'] = $query;
+            $terms = [];
+            foreach ((array)$expression as $column) {
+                $terms[] = "$column LIKE ?";
+                $bindings[] = '%' . $query . '%';
+            }
+            $where[] = '(' . implode(' OR ', $terms) . ')';
+            $captions[] = 'Search ' . $query;
         }
     } elseif (($_GET[$key] ?? '') !== '') {
         $params[$key] = isset($selectors[$key]) ? id_value($_GET[$key]) : choice($_GET[$key], $enums[$key][1]);
@@ -65,12 +79,14 @@ foreach ($report['filters'] as $key => $expression) {
 $sql = str_replace('/*FILTERS*/', $where ? ' AND ' . implode(' AND ', $where) : '', $report['sql']);
 $ordered = $sql . ' ORDER BY ' . $report['order'];
 $format = choice($_GET['format'] ?? 'html', ['html','print','csv','xlsx','pdf']);
-$metadata = ['company'=>setting('company_name','Camotes Electric Cooperative, Inc.'),
-    'generated_by'=>$actor['full_name'] ?: $actor['username'], 'generated_at'=>date('Y-m-d H:i T'),
-    'note'=>$report['note'], 'footer'=>trim(implode(' · ',array_filter([setting('report_footer',''), setting('report_signatories','Prepared by · Reviewed by')]))), 'address'=>setting('company_address',''),
-    'filters'=>implode(' · ', $captions), 'signatories'=>[]];
-foreach (preg_split('/[·;|\r\n]+/u', setting('report_signatories','Prepared by · Reviewed by')) as $label) {
-    if (trim($label) !== '') $metadata['signatories'][] = trim($label) . ' ____________________';
+$metadata = ['company' => setting('company_name', 'Camotes Electric Cooperative, Inc.'),
+    'generated_by' => $actor['full_name'] ?: $actor['username'], 'generated_at' => date('Y-m-d H:i T'),
+    'note' => $report['note'], 'footer' => setting('report_footer', ''), 'address' => setting('company_address', ''),
+    'filters' => implode(' · ', $captions), 'signatories' => []];
+foreach (preg_split('/[·;|\r\n]+/u', setting('report_signatories', 'Prepared by · Reviewed by')) as $label) {
+    if (trim($label) !== '') {
+        $metadata['signatories'][] = trim($label) . ' ____________________';
+    }
 }
 
 // Page data and quantity totals refer to a single stock snapshot even during posting.
@@ -80,10 +96,10 @@ try {
     $count = (int) scalar("SELECT COUNT(*) FROM ($sql) AS result", $bindings);
     $totals = [];
     if ($report['totals']) {
-        $sums = array_map(static fn($key) => "SUM($key) AS $key", $report['totals']);
+        $sums = array_map(static fn ($key) => "SUM($key) AS $key", $report['totals']);
         $totals = rows('SELECT unit, ' . implode(', ', $sums) . " FROM ($sql) AS result GROUP BY unit ORDER BY unit", $bindings);
     }
-    if (in_array($format, ['csv','xlsx','pdf'], true)) {
+    if (in_array($format, ['csv','xlsx'], true)) {
         require_once APP_ROOT . '/includes/exports.php';
         // Stream unbuffered rows into the export writer and release the read snapshot before download.
         db()->setAttribute(PDO::MYSQL_ATTR_USE_BUFFERED_QUERY, false);
@@ -108,6 +124,9 @@ try {
     if ($format === 'print') {
         ensure($count <= 5000, 'Narrow the filters below 5,001 rows for browser printing, or use CSV.');
     }
+    if ($format === 'pdf') {
+        ensure(($count + count($totals)) * count($report['columns']) <= 4500, 'Narrow your filters for PDF generation, or select CSV.');
+    }
     $data = rows($ordered . ($format === 'html' ? page_limit() : ''), $bindings);
     db()->commit();
 } catch (Throwable $error) {
@@ -123,7 +142,15 @@ try {
     throw $error;
 }
 
+if ($format === 'print' || $format === 'pdf') {
+    require_once APP_ROOT . '/includes/paper_report.php';
+    paper_page(paper_report($report,$data,$totals,$metadata,$base . '?' . http_build_query($params)), $format);
+}
 layout_start('Reports', 'reports');
+if (can('reports.view')) {
+    page_link('modules/reports/workbooks.php', 'Monthly workbooks');
+    dialog_link('modules/reports/forms.php','Blank paper forms');
+}
 echo '<div class="no-print"><form class="panel form-grid" method="get">';
 $choices = [];
 foreach ($definitions as $key => $definition) {
@@ -131,14 +158,16 @@ foreach ($definitions as $key => $definition) {
         $choices[$key] = $definition['title'];
     }
 }
-field('report','Report',$slug,'select',$choices,true);
+field('report', 'Report', $slug, 'select', $choices, true);
 echo '<div><button class="btn btn-primary">Open report</button></div></form>';
 if ($report['filters']) {
     echo '<form class="panel form-grid" method="get"><input type="hidden" name="report" value="' . e($slug) . '">';
     foreach ($report['filters'] as $key => $expression) {
         if ($key === 'date') {
-            field('from','Start date',$params['from'] ?? '', 'date');
-            field('to','End date',$params['to'] ?? '', 'date');
+            field('from', 'Start date', $params['from'] ?? '', 'date');
+            field('to', 'End date', $params['to'] ?? '', 'date');
+        } elseif ($key === 'q') {
+            field('q', 'Find action, entity or user', $params['q'] ?? '');
         } elseif (isset($selectors[$key])) {
             [$label,$table,$column] = $selectors[$key];
             // Historical reports include archived entities in the filters.
@@ -153,22 +182,27 @@ if ($report['filters']) {
     page_link($base . '?report=' . rawurlencode($slug), 'Clear filters');
     echo '</div></form>';
 }
+if ($slug === 'stock-card' && can('inventory.view')) {
+    $selection = array_intersect_key($params, array_flip(['warehouse_id','stock_condition','from','to']));
+    if (isset($params['material_id'])) $selection['id'] = $params['material_id'];
+    dialog_link('modules/materials/bin-card.php?' . http_build_query($selection), 'Warehouse bin card');
+}
 echo '</div><section class="panel"><p>' . e($metadata['company']) . '</p><h2>' . e($report['title']) . '</h2><p>Generated '
     . e($metadata['generated_at']) . ' by ' . e($metadata['generated_by']) . '</p>';
-if ($metadata['address'] !== '') echo '<p>' . e($metadata['address']) . '</p>';
-if ($metadata['filters'] !== '') echo '<p>' . e($metadata['filters']) . '</p>';
+if ($metadata['address'] !== '') {
+    echo '<p>' . e($metadata['address']) . '</p>';
+}
+if ($metadata['filters'] !== '') {
+    echo '<p>' . e($metadata['filters']) . '</p>';
+}
 if ($report['note']) {
     echo '<p>' . e($report['note']) . '</p>';
 }
 echo '<div class="no-print">';
-foreach (['pdf'=>'PDF','xlsx'=>'Excel','csv'=>'CSV'] as $type => $label) {
-    page_link($base . '?' . http_build_query($params + ['format'=>$type]), $label);
+foreach (['pdf' => 'PDF','xlsx' => 'Excel','csv' => 'CSV'] as $type => $label) {
+    page_link($base . '?' . http_build_query($params + ['format' => $type]), $label);
 }
-if ($format === 'print') {
-    print_button();
-} else {
-    page_link($base . '?' . http_build_query($params + ['format'=>'print']), 'Print view');
-}
+dialog_link($base . '?' . http_build_query($params + ['format' => 'print']), 'Print view');
 echo '</div></section>';
 table_html($report['columns'], $data);
 if ($format === 'html') {
@@ -176,13 +210,10 @@ if ($format === 'html') {
 }
 if ($totals) {
     echo '<h2>Totals by unit</h2>';
-    $labels = ['unit'=>'Unit'] + array_intersect_key($report['columns'], array_flip($report['totals']));
+    $labels = ['unit' => 'Unit'] + array_intersect_key($report['columns'], array_flip($report['totals']));
     table_html($labels, $totals);
 }
 if ($metadata['footer'] !== '') {
     echo '<p>' . e($metadata['footer']) . '</p>';
-}
-if ($format === 'print') {
-    foreach ($metadata['signatories'] as $line) echo '<p>' . e($line) . '</p>';
 }
 layout_end();

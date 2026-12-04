@@ -10,7 +10,6 @@ function layout_head(string $title): void
     $styles = [
         'lib/bootstrap/dist/css/bootstrap.min.css',
         'lib/bootstrap-icons/font/bootstrap-icons.min.css',
-        'lib/sweetalert2/dist/sweetalert2.min.css',
         'lib/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
         'css/app.css',
     ];
@@ -44,6 +43,11 @@ function layout_start(string $title, string $module = ''): void
 <div class="workspace-main">
     <?php layout_navbar($title, $module, $navigation); ?>
     <main class="page-content" id="main-content" tabindex="-1">
+        <div class="d-none d-print-block mb-3">
+            <strong><?= e(setting('company_name','Camotes Electric Cooperative, Inc.')) ?></strong>
+            <div><?= e(setting('system_name','CELCO Material Inventory Management System')) ?></div>
+            <small><?= e(date('Y-m-d H:i T').' · '.(current_user()['username'] ?? '')) ?></small>
+        </div>
         <div class="page-heading">
             <h1><?= e($title) ?></h1>
         </div>

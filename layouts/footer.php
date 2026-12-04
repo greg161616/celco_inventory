@@ -5,12 +5,13 @@ function layout_scripts(): void
 {
     $scripts = [
         'lib/bootstrap/dist/js/bootstrap.bundle.min.js',
-        'lib/sweetalert2/dist/sweetalert2.min.js',
         'lib/jquery/dist/jquery.min.js',
         'lib/datatables.net/js/dataTables.min.js',
         'lib/datatables.net-bs5/js/dataTables.bootstrap5.min.js',
         'lib/chart.js/dist/chart.umd.js',
         'js/app.js',
+        'js/forms.js',
+        'js/dialogs.js',
     ];
     foreach ($scripts as $script): ?>
         <script src="<?= e(app_url('assets/' . $script)) ?>" defer></script>
@@ -27,6 +28,21 @@ function layout_end(): void
     </main>
 </div>
 <div class="toast-region" aria-live="polite" aria-atomic="false"></div>
+<dialog class="record-dialog" id="record-dialog" aria-labelledby="record-dialog-title">
+    <header class="dialog-heading"><h2 id="record-dialog-title" tabindex="-1">Record</h2>
+        <button type="button" class="btn-close" data-dismiss-record aria-label="Close dialog"></button>
+    </header>
+    <div class="record-content page-content"></div>
+</dialog>
+<dialog class="decision-dialog" id="decision-dialog" aria-labelledby="decision-title" aria-describedby="decision-detail">
+    <form method="dialog">
+        <h2 id="decision-title"></h2><p id="decision-detail"></p>
+        <div class="decision-actions">
+            <button type="submit" class="btn btn-light" value="cancel" autofocus>Cancel</button>
+            <button type="submit" class="btn btn-primary" data-accept value="accept">Confirm</button>
+        </div>
+    </form>
+</dialog>
     <?php
     layout_scripts();
 }
