@@ -20,7 +20,7 @@ function layout_sidebar(string $module, array $navigation): void
     </div>
     <nav class="sidebar-nav" aria-label="Workspace sections">
     <?php foreach ($groups as $heading => $items): ?>
-        <details class="nav-group"<?= in_array($module, array_keys($items), true) ? ' open' : '' ?>>
+        <details class="nav-group">
             <summary class="nav-group-label" aria-label="<?= e($heading) ?>">
                 <span><?= e($heading) ?></span>
                 <i class="bi bi-chevron-down" aria-hidden="true"></i>

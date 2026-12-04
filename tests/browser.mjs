@@ -218,8 +218,8 @@ unset($fixture);
         checked([...responses].some(([url,status])=>url.includes('/api/dashboard.php?') && status===200),width+'px dashboard Fetch response and DOM refresh');
     }
     await navigate('modules/categories/index.php');
-    checked(await evaluate('document.querySelectorAll("#workspace-menu details").length===4 && [...document.querySelectorAll("#workspace-menu details")].filter(g=>g.open).length===1'),
-        'sidebar groups collapse to the current module');
+    checked(await evaluate('document.querySelectorAll("#workspace-menu details").length===4 && [...document.querySelectorAll("#workspace-menu details")].every(g=>!g.open)'),
+        'all sidebar groups start collapsed');
     await evaluate('Array.from(document.querySelectorAll("main a[data-open-dialog]")).find(a=>a.textContent.includes("Add record")).click();true');
     await until(()=>evaluate('document.querySelector("#record-dialog[open] form input[name=name]")!==null'),'Create form did not open in a modal');
     checked(await evaluate('(()=>{const r=document.querySelector("#record-dialog").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight})()'),

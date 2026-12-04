@@ -76,7 +76,7 @@ if ($editing) {
 }
 if ($doc && !$editing) {
     if ($doc['status'] === 'DRAFT' && $doc['created_by'] == $actor) {
-        dialog_link($base . '&id=' . $id . '&edit=1', 'Edit draft');
+        page_link($base . '&id=' . $id . '&edit=1', 'Edit draft');
     }
     page_link($base, 'History', 'btn btn-outline-primary stock-history-link');
     document_print_controls($type, $id);
@@ -120,6 +120,12 @@ if ($doc && !$editing) {
 } elseif (isset($_GET['new']) || $editing) {
     page_link($base, 'History', 'btn btn-outline-primary stock-history-link');
     $wh = options_for('warehouses');
+    $recentReceipt = $type === 'RECEIPT' && !$editing
+        ? row("SELECT d.supplier_id,l.to_warehouse_id FROM stock_documents d JOIN stock_document_lines l ON l.document_id=d.id WHERE d.document_type='RECEIPT' AND d.status='POSTED' AND d.created_by=? ORDER BY d.id DESC,l.id ASC LIMIT 1", [$actor])
+        : null;
+    $receivingWarehouse = $type === 'RECEIPT'
+        ? ($editing ? (int)(scalar('SELECT to_warehouse_id FROM stock_document_lines WHERE document_id=? ORDER BY id LIMIT 1', [$id]) ?: setting('default_warehouse')) : (int)($recentReceipt['to_warehouse_id'] ?? setting('default_warehouse')))
+        : setting('default_warehouse');
     $condition = array_combine(CONDITIONS, CONDITIONS);
     $prefill = [];
     if ($editing) {
@@ -137,7 +143,8 @@ if ($doc && !$editing) {
     field('document_date', 'Document date', $doc['document_date'] ?? date('Y-m-d'), 'date', [], true);
     field('external_reference', 'Delivery, PO or work reference', $doc['external_reference'] ?? '');
     if ($type === 'RECEIPT') {
-        field('supplier_id', 'Supplier', $doc['supplier_id'] ?? '', 'select', options_for('suppliers'));
+        field('supplier_id', 'Supplier', $doc['supplier_id'] ?? $recentReceipt['supplier_id'] ?? '', 'select', options_for('suppliers'));
+        field('warehouse_id', 'Receiving warehouse', $receivingWarehouse, 'select', $wh, true);
     }
     if (in_array($type, ['ISSUE','RETURN'], true)) {
         field('department_id', 'Department', $doc['department_id'] ?? '', 'select', options_for('departments'), $type === 'ISSUE');
@@ -159,7 +166,7 @@ if ($doc && !$editing) {
         field('lines[0][from_condition]', 'Source condition', $type === 'DISPOSAL' ? 'DAMAGED' : 'GOOD', 'select', $type === 'ISSUE' ? ['GOOD' => 'GOOD'] : $condition);
     }
     if (in_array($type, ['RETURN','RECEIPT','OPENING','TRANSFER','ADJUSTMENT'], true)) {
-        field('lines[0][to_warehouse_id]', 'Destination warehouse', setting('default_warehouse'), 'select', $wh);
+        field('lines[0][to_warehouse_id]', 'Destination warehouse', $type === 'RECEIPT' ? $receivingWarehouse : setting('default_warehouse'), 'select', $wh);
         field('lines[0][to_condition]', 'Destination condition', 'GOOD', 'select', $condition);
     }
     if ($type === 'ISSUE') {
@@ -181,7 +188,7 @@ if ($doc && !$editing) {
         echo '<a class="btn ' . ($t === $type ? 'btn-primary' : 'btn-outline-primary') . '" href="' . e(app_url("modules/$module/index.php?type=$t")) . '"' . ($t === $type ? ' aria-current="page"' : '') . '>' . e($typeLabels[$t]) . '</a> ';
     }
     echo '</nav>';
-    dialog_link($base . '&new=1', 'New ' . $typeLabels[$type], 'btn btn-primary');
+    page_link($base . '&new=1', 'New ' . $typeLabels[$type], 'btn btn-primary');
     if ($type === 'DISPOSAL') {
         echo '<h2>Materials awaiting inspection or disposal</h2>';
         table_html(['material' => 'Material','warehouse' => 'Warehouse','stock_condition' => 'Condition','quantity' => 'On hand','unit' => 'Unit'], rows("SELECT m.name material,w.name warehouse,s.stock_condition,s.quantity,u.code unit FROM inventory_stocks s JOIN materials m ON m.id=s.material_id JOIN warehouses w ON w.id=s.warehouse_id JOIN units u ON u.id=m.unit_id WHERE s.stock_condition<>'GOOD' AND s.quantity>0 ORDER BY w.name,m.name LIMIT 100"));
@@ -192,7 +199,7 @@ if ($doc && !$editing) {
     $q = '%' . string_value($_GET['q'] ?? '',100,false) . '%';
     $args = [$type,$q,$q];
     $where = ' WHERE document_type=? AND (document_no LIKE ? OR external_reference LIKE ?)';
-    table_html(['document_no' => 'Document','document_date' => 'Date','status' => 'Status','external_reference' => 'Reference'],rows("SELECT id,document_no,document_date,status,external_reference FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),fn ($r) => dialog_link($base . '&id=' . $r['id'],'Review'));
+    table_html(['document_no' => 'Document','document_date' => 'Date','status' => 'Status','external_reference' => 'Reference'],rows("SELECT id,document_no,document_date,status,external_reference FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),fn ($r) => page_link($base . '&id=' . $r['id'],'Review'));
     pager((int)scalar("SELECT COUNT(*) FROM stock_documents $where",$args));
 }
 layout_end();

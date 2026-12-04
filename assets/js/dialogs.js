@@ -223,12 +223,33 @@
         const submitter = event.submitter || form.querySelector('button[type="submit"],button:not([type]),input[type="submit"]');
         const prompt = submitter?.dataset.confirm || form.dataset.confirm;
         const post = form.method.toLowerCase() === 'post';
-        if (!inside && !prompt) return;
-        // Workflow buttons are named "action", which shadows the DOM form.action property.
         const url = new URL(form.getAttribute('action') || location.href, location.href);
         const data = submitter ? new FormData(form, submitter) : new FormData(form);
         if (!post) {
             url.search = new URLSearchParams(data).toString();
+        }
+        const printPreview = !post
+            && url.pathname.endsWith('/modules/reports/document.php')
+            && url.searchParams.get('format') === 'print';
+        if (printPreview) {
+            event.preventDefault();
+            if (pending.has(form) || saving) return;
+            pending.add(form);
+            try {
+                if (!dialog.open) {
+                    opener = submitter || form;
+                    title.textContent = 'Print preview';
+                    content.replaceChildren();
+                    dialog.showModal();
+                }
+                await load(url);
+            } finally {
+                pending.delete(form);
+            }
+            return;
+        }
+        if (!inside && !prompt) return;
+        if (!post) {
             if (standalone(url)) return;
         }
         event.preventDefault();

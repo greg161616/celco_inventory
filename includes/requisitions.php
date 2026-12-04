@@ -29,10 +29,17 @@ function create_request(array $input, array $lines, int $actor, string $number):
         foreach ($lines as $line) {
             $m = active_ref('materials', $line['material_id'] ?? null);
             $q = decimal_value($line['quantity'] ?? null, 3, true);
+            $unitCode = scalar('SELECT u.code FROM materials m JOIN units u ON u.id=m.unit_id WHERE m.id=?', [$m]);
+            $installationName = string_value($line['installation_name'] ?? '', 255, false);
+            if (strcasecmp((string)$unitCode, 'M') === 0) {
+                ensure($installationName !== null && $installationName !== '', 'Enter the name of the person or location to install the meter at.');
+            } else {
+                $installationName = '';
+            }
             if (scalar('SELECT is_serialized FROM materials WHERE id=? FOR UPDATE', [$m])) {
                 ensure(bcmod($q, '1', 3) === '0.000', 'Serialized material requires a whole quantity.');
             }
-            insert_record('requisition_items', ['requisition_id' => $id,'material_id' => $m,'requested_qty' => $q,'remarks' => string_value($line['remarks'] ?? '', 255, false)]);
+            insert_record('requisition_items', ['requisition_id' => $id,'material_id' => $m,'requested_qty' => $q,'remarks' => string_value($line['remarks'] ?? '', 255, false),'installation_name' => $installationName]);
         }
         audit('REQUEST_CREATE', 'requisitions', $id, ['requester' => $requester], $actor);
         return $id;
@@ -87,5 +94,5 @@ function request_access(int $id, int $actor): array
 }
 function request_lines(int $id): array
 {
-    return rows("SELECT f.*,m.name material,u.code unit,COALESCE(s.quantity,0) available FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
+    return rows("SELECT f.*,i.installation_name,m.name material,u.code unit,COALESCE(s.quantity,0) available FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN requisition_items i ON i.id=f.requisition_item_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
 }

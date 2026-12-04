@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 /config/db.php
 /vendor/
 /storage/logs/*
@@ -6,4 +8,4 @@
 /storage/uploads/*
 /storage/workbooks/
 !/storage/**/.htaccess
-
+/test

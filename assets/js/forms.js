@@ -65,6 +65,23 @@
   document.addEventListener('change', event => {
     if (event.target.matches('[data-material-filters] select')) refreshMaterials(event.target.form);
   });
+  document.addEventListener('click', event => {
+    const clear = event.target.closest('[data-clear-material-search]');
+    if (clear) {
+      const form = clear.closest('[data-material-filters]');
+      if (!form) return;
+      form.elements.q.value = '';
+      refreshMaterials(form);
+      return;
+    }
+    const link = event.target.closest('[data-material-results] .pagination-bar a[href]');
+    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const form = link.closest('main')?.querySelector('[data-material-filters]');
+    if (!form) return;
+    event.preventDefault();
+    const url = new URL(link.href);
+    refreshMaterials(form, {page: url.searchParams.get('page'), trigger: link});
+  });
   document.addEventListener('submit', event => {
     if (event.target.matches('[data-material-filters]')) {
       event.preventDefault();
@@ -77,10 +94,16 @@
     const lines = form.querySelector('[data-lines]');
     let next = 1;
     const template = lines.querySelector('[data-line]').cloneNode(true);
+    const templateInstallationField=template.querySelector('[name$="[installation_name]"]');
+    templateInstallationField?.closest('label')?.setAttribute('data-installation-field', '');
+    if(templateInstallationField) templateInstallationField.closest('label').hidden=true;
     form.dataset.linesInitialized = 'true';
     form.querySelector('[data-add-line]').addEventListener('click', () => {
       const line = template.cloneNode(true);
       line.querySelectorAll('[name]').forEach(el => { el.name = el.name.replace('[0]', '[' + next + ']'); });
+      const installationField=line.querySelector('[name$="[installation_name]"]');
+      installationField?.closest('label')?.setAttribute('data-installation-field', '');
+      if(installationField) installationField.closest('label').hidden=true;
       next++;
       lines.append(line);
       line.querySelector('input,select')?.focus();
@@ -142,27 +165,37 @@
       });
     }
     loadRequest().catch(error=>{form.querySelector('[data-stock-info]').textContent=error.message;});
-    form.addEventListener('input', async event => {
-      if(!event.target.matches('[data-material-search]')) return;
-      const field=event.target, line=field.closest('[data-line]'), q=field.value;
-      const select=line.querySelector('[name$="[material_id]"]');
-      try {
-        const options=await lookup({kind:'material', q});
-        if(field.value!==q) return;
-        select.replaceChildren(new Option('Select material…',''),...options.map(v=>new Option(v.label,v.id)));
-      } catch(e){line.querySelector('[data-stock-info]').textContent=e.message;}
-    });
     form.addEventListener('change', async event => {
+      if(event.target.matches('[name="warehouse_id"]')){
+        lines.querySelectorAll('[name$="[to_warehouse_id]"]').forEach(field=>{field.value=event.target.value;});
+        return;
+      }
       const line = event.target.closest('[data-line]');
       if(!line) return;
       const material=line.querySelector('[name$="[material_id]"]').value;
       const warehouse=line.querySelector('[name$="[from_warehouse_id]"]')?.value || '';
       const info=line.querySelector('[data-stock-info]');
-      if(!info || !material) return;
+      if(!material){
+        const installationField=line.querySelector('[name$="[installation_name]"]');
+        if(installationField){
+          installationField.value='';
+          installationField.required=false;
+          installationField.closest('label').hidden=true;
+        }
+        return;
+      }
+      if(!info) return;
       try {
-        const [stock,serials]=await Promise.all([lookup({kind:'stock',material,warehouse}),lookup({kind:'serial',material,warehouse})]);
+        const [stock,serials,materialDetails]=await Promise.all([lookup({kind:'stock',material,warehouse}),lookup({kind:'serial',material,warehouse}),lookup({kind:'material',material})]);
         if(material!==line.querySelector('[name$="[material_id]"]').value) return;
         info.textContent=stock.map(s=>s.warehouse+' · '+s.stock_condition+' '+s.quantity+' '+s.unit).join(' | ') || 'No recorded stock.';
+        const installationField=line.querySelector('[name$="[installation_name]"]');
+        const installationLabel=installationField?.closest('[data-installation-field]');
+        if(installationField && installationLabel){
+          const isMeter=materialDetails[0]?.unit_code?.toUpperCase()==='M';
+          installationLabel.hidden=!isMeter;
+          installationField.required=isMeter;
+        }
         if(line.querySelector('[name$="[serials]"]')) for(const s of serials){
           const btn=document.createElement('button');btn.type='button';btn.className='btn btn-light';btn.dataset.addSerial=s.id;btn.textContent=s.label;info.append(' ',btn);
         }

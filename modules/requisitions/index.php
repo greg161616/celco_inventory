@@ -13,7 +13,9 @@ post_action(function () use ($base, $id, $actor) {
     $action = $_POST['action'] ?? '';
     if ($action === 'create') {
         require_permission('requisition.create');
-        return $base . '?id=' . create_request($_POST, $_POST['lines'] ?? [], $actor, submitted_number('REQ', $_POST));
+        $requestId = create_request($_POST, $_POST['lines'] ?? [], $actor, submitted_number('REQ', $_POST));
+        request_transition($requestId, 'submit', $actor, []);
+        return $base . '?id=' . $requestId;
     }
     ensure((bool)$id, 'Select a request.');
     request_transition($id, $action, $actor, $_POST);
@@ -25,7 +27,7 @@ if ($r) {
     document_print_controls('REQUISITION', $id);
     echo '<section class="panel"><h2>' . e($r['request_no']) . '</h2><p>' . e(implode(' · ', array_filter([$r['status'],$r['department'],$r['requester'],$r['warehouse'],$r['project']]))) . '</p><p>' . e($r['purpose']) . '</p></section>';
     $lines = request_lines($id);
-    table_html(['material' => 'Material','unit' => 'Unit','available' => 'Available now','requested_qty' => 'Requested','approved_qty' => 'Approved','issued_qty' => 'Issued','remaining_qty' => 'Remaining'], $lines);
+    table_html(['material' => 'Material','unit' => 'Unit','installation_name' => 'Installee / installation','available' => 'Available now','requested_qty' => 'Requested','approved_qty' => 'Approved','issued_qty' => 'Issued','remaining_qty' => 'Remaining'], $lines);
     echo '<form method="post" class="panel no-print">' . csrf_field();
     $entryUser = scalar("SELECT user_id FROM audit_logs WHERE entity_type='requisitions' AND entity_id=? AND action='REQUEST_CREATE' ORDER BY id LIMIT 1", [$id]);
     if (($actor == $r['requested_by'] || ($actor == $entryUser && can('users.manage'))) && can('requisition.create')) {
@@ -47,7 +49,7 @@ if ($r) {
         echo '<p>Waiting for approval. Warehouse can release these materials after an approver other than the requester approves the quantities.</p>';
     }echo '</form>';
     if (can('stock.issue') && in_array($r['status'], ['APPROVED','PARTIALLY_ISSUED'], true)) {
-        dialog_link('modules/stock-transactions/index.php?type=ISSUE&new=1&request=' . $id, 'Prepare issuance');
+        page_link('modules/stock-transactions/index.php?type=ISSUE&new=1&request=' . $id, 'Prepare issuance');
     }
     echo '<h2>Decision history</h2>';
     table_html(['decided_at' => 'Time','username' => 'Reviewer','decision' => 'Decision','remarks' => 'Remarks'], rows('SELECT a.decided_at,u.username,a.decision,a.remarks FROM requisition_approvals a JOIN users u ON u.id=a.decided_by WHERE requisition_id=? ORDER BY a.id', [$id]));
@@ -65,9 +67,10 @@ if ($r) {
     echo '</div><div data-lines><fieldset class="panel" data-line><legend>Requested material</legend><div class="form-grid">';
     material_picker('lines[0][material_id]');
     field('lines[0][quantity]', 'Requested quantity', '', 'text', [], true);
+    field('lines[0][installation_name]', 'Installee / installation name');
     field('lines[0][remarks]', 'Remarks');
     echo '</div><div data-stock-info></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-light" data-add-line>Add material</button> ';
-    button_action('create', 'Save request');
+    button_action('create', 'Submit for approval');
     echo '</form>';
 } else {
     if (can('requisition.create')) {

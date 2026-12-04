@@ -124,7 +124,6 @@ function print_button(): void
 
 function material_picker(string $name): void
 {
-    echo '<label class="field"><span>Find material</span><input data-material-search class="form-control" placeholder="Code or name" autocomplete="off"></label>';
     $options = array_column(rows("SELECT id,CONCAT(material_code,' · ',name) label FROM materials WHERE is_active=1 ORDER BY name LIMIT 40"), 'label', 'id');
     field($name,'Material','','select',$options,true);
 }
