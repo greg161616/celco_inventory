@@ -15,7 +15,6 @@ $singular = ['materials'=>'material','categories'=>'category','units'=>'unit','s
 $base = "modules/$module/index.php";
 $id = id_value($_GET['id'] ?? null, false);
 $edit = isset($_GET['edit']);
-$balanceView = $module === 'materials' && !$id && !$edit && ($_GET['tab'] ?? '') === 'balance';
 $manage = can('materials.manage');
 if ($edit && !$manage) {
     deny();
@@ -65,23 +64,13 @@ post_action(function () use ($module, $id, $base) {
     ensure($action === 'save', 'Choose a valid catalog action.');
     return $base . '?id=' . catalog_save($module, $_POST, $id);
 }, $base . ($formParams ? '?' . http_build_query($formParams) : ''));
+if ($module === 'materials' && !$id && !$edit && ($_GET['tab'] ?? '') === 'balance') {
+    $query = http_build_query(array_intersect_key($_GET, ['q' => true, 'page' => true]));
+    redirect_to('modules/stock-balance/index.php' . ($query === '' ? '' : '?' . $query));
+}
 $record = $id ? row("SELECT * FROM $module WHERE id=?", [$id]) : $workbookDefaults;
 ensure(!$id || (bool)$record, 'Record not found.');
 layout_start($edit ? ($id ? 'Edit ' : 'Add ') . $singular : ($id ? ucfirst($singular) . ' details' : $title), $module);
-if ($module === 'materials' && !$edit && !$id) {
-    $materialsTabClass = $balanceView ? 'btn btn-outline-primary' : 'btn btn-primary';
-    $balanceTabClass = $balanceView ? 'btn btn-primary' : 'btn btn-outline-primary';
-    echo '<nav class="stock-transaction-tabs" aria-label="Materials sections">';
-    page_link($base, 'Materials', $materialsTabClass);
-    page_link($base . '?tab=balance', 'Stock Balance', $balanceTabClass);
-    echo '</nav>';
-}
-if ($balanceView) {
-    require_once APP_ROOT . '/includes/stock_balance_view.php';
-    render_stock_balance_view($base . '?tab=balance');
-    layout_end();
-    return;
-}
 if ($edit) {
     echo '<form method="post" class="panel' . ($module === 'materials' ? ' material-entry-sheet' : '') . '">' . csrf_field();
     if ($module === 'materials') {

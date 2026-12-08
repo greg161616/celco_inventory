@@ -143,7 +143,9 @@ function document_form(string $type, int $id, string $template, array $extras = 
             'Purpose' => $doc['purpose'], 'Warehouse' => $doc['warehouse']];
         if ($doc['project']) $form['meta']['Project / work order'] = $doc['project'];
         $lines = rows('SELECT i.id,m.name,m.material_code,u.code unit,i.requested_qty quantity,
-            CASE WHEN u.code=\'M\' THEN CONCAT(i.remarks,CASE WHEN i.remarks IS NULL OR i.remarks=\'\' THEN \'\' ELSE \' · \' END,\'Install at: \',COALESCE(i.installation_name,\'\')) ELSE i.remarks END remarks,
+            CASE WHEN u.code=\'M\' AND i.installation_name <> \'\'
+                THEN CONCAT_WS(\' · \', NULLIF(i.remarks,\'\'), CONCAT(\'Install at: \',i.installation_name))
+                ELSE i.remarks END remarks,
             NULL unit_cost
             FROM requisition_items i JOIN materials m ON m.id=i.material_id JOIN units u ON u.id=m.unit_id
             WHERE i.requisition_id=? ORDER BY i.id', [$id]);

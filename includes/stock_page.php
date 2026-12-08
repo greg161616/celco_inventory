@@ -153,7 +153,7 @@ if ($doc && !$editing) {
     }
     field('remarks', 'Purpose / inspection remarks', $doc['remarks'] ?? '', 'textarea', [], in_array($type, ['ISSUE','RETURN','ADJUSTMENT','DISPOSAL'], true));
     echo '</div><h2>Material lines</h2><div data-lines><fieldset class="panel" data-line><legend>Material line</legend><div class="form-grid">';
-    material_picker('lines[0][material_id]');
+    material_picker('lines[0][material_id]', $type);
     field('lines[0][quantity]', 'Quantity', '', 'text', [], true);
     if (in_array($type, ['RECEIPT','OPENING','ISSUE','RETURN'], true)) {
         field('lines[0][unit_cost]', 'Unit cost (' . $currencyLabel . ')');
@@ -179,7 +179,7 @@ if ($doc && !$editing) {
     }
     field('lines[0][serials]', 'Serial numbers (one per line)', '', 'textarea');
     field('lines[0][remarks]', 'Line remarks');
-    echo '</div><div data-stock-info aria-live="polite"></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line>Add material line</button> ';
+    echo '</div><div data-serial-options></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line>Add material line</button> ';
     button_action($editing ? 'edit' : 'create', 'Save draft for review');
     echo '</form>';
 } else {

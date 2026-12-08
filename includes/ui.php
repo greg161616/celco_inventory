@@ -6,14 +6,22 @@ function module_nav(): array
     $groups = [
         'Workspace' => ['dashboard' => ['Overview','grid-1x2','dashboard.view'],'notifications' => ['Notifications','bell','dashboard.view']],
         'Inventory' => [
-            'materials' => ['Materials','boxes','inventory.view'],
             'stock-balance' => ['Stock balance','box-seam','inventory.view'],
             'stock-transactions' => ['Stock transactions','arrow-left-right',['stock.receive','stock.issue','stock.return','stock.transfer','stock.adjust','stock.dispose']],
             'requisitions' => ['Requisitions','clipboard-check',can('requisition.approve') ? 'requisition.approve' : (can('stock.issue') ? 'stock.issue' : 'requisition.create')],
             'stock-counts' => ['Physical counts','clipboard-data',can('stock_count.approve') ? 'stock_count.approve' : 'stock_count.manage'],
             'serials' => ['Serial register','upc-scan','inventory.view']
         ],
-        'Directories' => ['categories' => ['Categories','tags','materials.manage'],'units' => ['Units','rulers','materials.manage'],'suppliers' => ['Suppliers','truck','materials.manage'],'warehouses' => ['Warehouses','building','inventory.view'],'departments' => ['Departments','diagram-3','materials.manage'],'employees' => ['Employees','people','materials.manage'],'projects' => ['Projects','briefcase','materials.manage']],
+        'Directories' => [
+            'materials' => ['Materials','boxes','inventory.view'],
+            'categories' => ['Categories','tags','materials.manage'],
+            'units' => ['Units','rulers','materials.manage'],
+            'suppliers' => ['Suppliers','truck','materials.manage'],
+            'warehouses' => ['Warehouses','building','inventory.view'],
+            'departments' => ['Departments','diagram-3','materials.manage'],
+            'employees' => ['Employees','people','materials.manage'],
+            'projects' => ['Projects','briefcase','materials.manage']
+        ],
         'Management' => ['reports' => ['Reports','bar-chart',['reports.view','audit.view']],'users' => ['Users & Roles','people','users.manage'],'settings' => ['Settings','gear','settings.manage']]
     ];
     $nav = [];
@@ -24,10 +32,11 @@ function module_nav(): array
     }
     return $nav;
 }
-function field(string $name, string $label, mixed $value = '', string $type = 'text', array $options = [], bool $required = false): void
+function field(string $name, string $label, mixed $value = '', string $type = 'text', array $options = [], bool $required = false, ?int $minLength = null): void
 {
     echo '<label class="field"><span>' . e($label) . ($required ? ' *' : '') . '</span>';
     $attr = ' name="' . e($name) . '" ' . ($required ? 'required' : '');
+    if ($minLength !== null) $attr .= ' minlength="' . $minLength . '"';
     if ($type === 'select') {
         echo '<select class="form-select"' . $attr . '><option value="">Select…</option>';
         foreach ($options as $key => $text) {
@@ -43,11 +52,14 @@ function field(string $name, string $label, mixed $value = '', string $type = 't
 }
 function options_for(string $table): array
 {
+    if ($table === 'roles') {
+        return array_column(rows("SELECT id,CONCAT(name,' (',code,')') AS label FROM roles ORDER BY name,code"), 'label', 'id');
+    }
     $label = match ($table) {
         'employees' => 'full_name','users' => 'username','materials' => "CONCAT(material_code,' · ',name)",'units' => "CONCAT(code,' · ',name)",default => 'name'
     };
     $where = match ($table) {
-        'projects' => " WHERE status IN ('ACTIVE','PLANNED')",'roles','units' => '',default => ' WHERE is_active=1'
+        'projects' => " WHERE status IN ('ACTIVE','PLANNED')",'units' => '',default => ' WHERE is_active=1'
     };
     return array_column(rows("SELECT id,$label label FROM $table$where ORDER BY label"), 'label', 'id');
 }
@@ -122,8 +134,33 @@ function print_button(): void
     echo '<button type="button" class="btn btn-outline-primary no-print" data-print>Print</button>';
 }
 
-function material_picker(string $name): void
+function material_picker(string $name, string $transactionType): void
 {
-    $options = array_column(rows("SELECT id,CONCAT(material_code,' · ',name) label FROM materials WHERE is_active=1 ORDER BY name LIMIT 40"), 'label', 'id');
-    field($name,'Material','','select',$options,true);
+    $inStockOnly = $transactionType !== 'RECEIPT';
+    $select = "SELECT m.id,CONCAT(m.material_code,' · ',m.name) label,u.code unit";
+    $from = ' FROM materials m JOIN units u ON u.id=m.unit_id';
+    if ($inStockOnly) {
+        $select .= ', s.warehouse_id, s.stock_condition';
+        $from .= ' JOIN inventory_stocks s ON s.material_id=m.id AND s.quantity>0'
+            . match ($transactionType) {
+                'ISSUE', 'REQUISITION' => " AND s.stock_condition='GOOD'",
+                'DISPOSAL' => " AND s.stock_condition<>'GOOD'",
+                default => ''
+            }
+            . ' JOIN warehouses w ON w.id=s.warehouse_id AND w.is_active=1';
+    }
+    $records = rows($select . $from . ' WHERE m.is_active=1 ORDER BY m.name,m.material_code');
+    $locations = [];
+    if ($inStockOnly) {
+        foreach ($records as $stock) {
+            $locations[$stock['id']][] = [(string)$stock['warehouse_id'], $stock['stock_condition']];
+        }
+    }
+    $stockAttr = $inStockOnly ? ' data-stock-locations="' . e(json_encode($locations, JSON_THROW_ON_ERROR)) . '"' : '';
+    $placeholder = $inStockOnly && !$records ? 'No materials in stock' : 'Select…';
+    echo '<div class="material-selection"><label class="field"><span>Material *</span><select class="form-select" name="' . e($name) . '"' . $stockAttr . ' required><option value="">' . $placeholder . '</option>';
+    foreach (array_column($records, null, 'id') as $material) {
+        echo '<option value="' . e($material['id']) . '" data-unit="' . e($material['unit']) . '">' . e($material['label']) . '</option>';
+    }
+    echo '</select></label><div class="stock-availability" data-stock-info role="status"></div></div>';
 }

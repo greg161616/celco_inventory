@@ -1,6 +1,15 @@
 <?php
 
 declare(strict_types=1);
+function verify_account_password(string $password, string $hash): bool
+{
+    // Accounts created under the old bcrypt policy accepted at most 72 bytes.
+    if (str_contains($password, "\0") || (strlen($password) > 72 && password_get_info($hash)['algo'] === PASSWORD_BCRYPT)) {
+        return false;
+    }
+    return password_verify($password, $hash);
+}
+
 function clear_session(): void
 {
     $_SESSION = [];
@@ -23,7 +32,7 @@ function attempt_login(string $name, string $password): bool
         $count = scalar("SELECT COUNT(*) FROM audit_logs WHERE action='LOGIN_FAILED' AND created_at>=NOW()-INTERVAL 15 MINUTE AND (ip_address=? OR JSON_UNQUOTE(JSON_EXTRACT(details,'$.account'))=?)", [$ip,hash('sha256', mb_strtolower($name))]);
         ensure((int)$count < 8, 'Too many attempts. Try again in 15 minutes.');
         $user = row('SELECT id,password_hash,is_active FROM users WHERE username=?', [$name]);
-        $valid = password_verify($password, $user['password_hash'] ?? '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2uheWG/igi.');
+        $valid = verify_account_password($password, $user['password_hash'] ?? '$argon2id$v=19$m=65536,t=4,p=1$ZUpHMzlNYVJKc1Y2c3F3Lw$Cw1JMRKOfFsv/C87tiIh4lnpjVLei4agjt6SZ2gS4hM');
         if (!$user || !$valid || !$user['is_active']) {
             audit('LOGIN_FAILED', 'users', null, ['account' => hash('sha256', mb_strtolower($name))]);
             return false;

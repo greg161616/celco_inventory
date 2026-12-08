@@ -11,7 +11,7 @@ function layout_head(string $title): void
         'lib/bootstrap/dist/css/bootstrap.min.css',
         'lib/bootstrap-icons/font/bootstrap-icons.min.css',
         'lib/datatables.net-bs5/css/dataTables.bootstrap5.min.css',
-        'css/app.css',
+        'css/app.css?v=' . filemtime(APP_ROOT . '/assets/css/app.css'),
     ];
     ?>
 <!doctype html>

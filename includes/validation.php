@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+const MIN_PASSWORD_CHARACTERS = 8;
+
 function ensure(bool $valid, string $message): void
 {
     if (!$valid) {
@@ -45,7 +47,8 @@ function choice(mixed $v, array $allowed): string
 }
 function password_value(mixed $value): string
 {
-    ensure(is_string($value) && strlen($value) >= 12 && strlen($value) <= 72 && !str_contains($value, "\0"), 'Use a password between 12 and 72 bytes.');
+    ensure(is_string($value) && mb_strlen($value, 'UTF-8') >= MIN_PASSWORD_CHARACTERS, 'Use a password with at least ' . MIN_PASSWORD_CHARACTERS . ' characters.');
+    ensure(mb_check_encoding($value, 'UTF-8') && !str_contains($value, "\0"), 'The password contains an invalid character.');
     return $value;
 }
 function active_ref(string $table, mixed $id, bool $required = true): ?int

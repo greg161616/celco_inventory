@@ -30,11 +30,10 @@ function create_request(array $input, array $lines, int $actor, string $number):
             $m = active_ref('materials', $line['material_id'] ?? null);
             $q = decimal_value($line['quantity'] ?? null, 3, true);
             $unitCode = scalar('SELECT u.code FROM materials m JOIN units u ON u.id=m.unit_id WHERE m.id=?', [$m]);
-            $installationName = string_value($line['installation_name'] ?? '', 255, false);
+            $installationName = '';
             if (strcasecmp((string)$unitCode, 'M') === 0) {
-                ensure($installationName !== null && $installationName !== '', 'Enter the name of the person or location to install the meter at.');
-            } else {
-                $installationName = '';
+                $installationName = string_value($line['installation_name'] ?? '', 255, false);
+                ensure($installationName !== null && $installationName !== '', 'Enter the installee or installation name for the material measured in meters.');
             }
             if (scalar('SELECT is_serialized FROM materials WHERE id=? FOR UPDATE', [$m])) {
                 ensure(bcmod($q, '1', 3) === '0.000', 'Serialized material requires a whole quantity.');
@@ -55,6 +54,14 @@ function request_transition(int $id, string $action, int $actor, array $input): 
         $owner = $actor == $r['requested_by'] || ($entryUser == $actor && can('users.manage'));
         if ($action === 'submit') {
             ensure(can('requisition.create') && $owner && $r['status'] === 'DRAFT', 'Only the requester can submit a draft.');
+            $unavailable = scalar("SELECT m.name FROM requisition_items i JOIN materials m ON m.id=i.material_id
+                JOIN warehouses w ON w.id=?
+                LEFT JOIN inventory_stocks s ON s.material_id=i.material_id AND s.warehouse_id=w.id AND s.stock_condition='GOOD'
+                WHERE i.requisition_id=? AND (m.is_active=0 OR w.is_active=0 OR COALESCE(s.quantity,0)<=0)
+                ORDER BY i.id LIMIT 1", [$r['warehouse_id'], $id]);
+            if ($unavailable !== false) {
+                throw new InputError($unavailable . ' is unavailable at the selected warehouse.');
+            }
             run_sql("UPDATE requisitions SET status='SUBMITTED',submitted_at=NOW() WHERE id=?", [$id]);
             notify_users(recipients('requisition.approve'), 'NEW_REQUEST', $r['request_no'] . ' awaits review.', null, $id);
         } else {
@@ -94,5 +101,5 @@ function request_access(int $id, int $actor): array
 }
 function request_lines(int $id): array
 {
-    return rows("SELECT f.*,i.installation_name,m.name material,u.code unit,COALESCE(s.quantity,0) available FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN requisition_items i ON i.id=f.requisition_item_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
+    return rows("SELECT f.*,CASE WHEN u.code='M' THEN i.installation_name ELSE '' END installation_name,m.name material,u.code unit,COALESCE(s.quantity,0) available FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN requisition_items i ON i.id=f.requisition_item_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
 }

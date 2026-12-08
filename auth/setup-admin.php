@@ -53,8 +53,8 @@ if($_SERVER['REQUEST_METHOD']==='POST' && $enabled){
         <form method="post" autocomplete="off"><?= csrf_field() ?>
             <label>Setup token<input name="setup_token" type="password" minlength="64" maxlength="64" autocomplete="off" required></label>
             <label>Username<input name="username" maxlength="80" autocomplete="username" required></label>
-            <label>Password<input name="password" type="password" minlength="12" maxlength="72" autocomplete="new-password" required></label>
-            <label>Confirm password<input name="confirm_password" type="password" minlength="12" maxlength="72" autocomplete="new-password" required></label>
+            <label>Password (at least <?= MIN_PASSWORD_CHARACTERS ?> characters)<input name="password" type="password" minlength="<?= MIN_PASSWORD_CHARACTERS ?>" autocomplete="new-password" required></label>
+            <label>Confirm password<input name="confirm_password" type="password" minlength="<?= MIN_PASSWORD_CHARACTERS ?>" autocomplete="new-password" required></label>
             <button type="submit">Create administrator</button>
         </form>
         <small>Use the private setup token provided by the server administrator.</small>

@@ -7,7 +7,7 @@ $adminSetupComplete=!empty($_SESSION['admin_setup_complete']);
 unset($_SESSION['admin_setup_complete']);
 if($_SERVER['REQUEST_METHOD']==='POST') {
     verify_csrf();
-    try { if(attempt_login(string_value($_POST['username']??'',80),is_string($_POST['password']??null) ? substr($_POST['password'],0,1024) : '')) redirect_to(''); $error='The username or password is incorrect.'; }
+    try { if(attempt_login(string_value($_POST['username']??'',80),is_string($_POST['password']??null) ? $_POST['password'] : '')) redirect_to(''); $error='The username or password is incorrect.'; }
     catch(Throwable $exception){$error=friendly_error($exception);}
 }
 ?><!doctype html>

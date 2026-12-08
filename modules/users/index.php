@@ -38,7 +38,7 @@ if ($section === 'roles') {
         echo '</form>';
     } else {
         dialog_link($base . '&new=1', 'New role', 'btn btn-primary');
-        table_html(['code' => 'Code','name' => 'Role','description' => 'Description','members' => 'Accounts'], rows('SELECT r.id,r.code,r.name,r.description,(SELECT COUNT(*) FROM users u WHERE u.role_id=r.id) members FROM roles r ORDER BY r.name' . page_limit()), fn ($r) => dialog_link($base . '&id=' . $r['id'],'Permissions'));
+        table_html(['code' => 'Code','name' => 'Role','description' => 'Description','members' => 'Accounts'], rows('SELECT r.id,r.code,r.name,r.description,(SELECT COUNT(*) FROM users u WHERE u.role_id=r.id) members FROM roles r ORDER BY r.name,r.code' . page_limit()), fn ($r) => dialog_link($base . '&id=' . $r['id'],'Permissions'));
         pager((int)scalar('SELECT COUNT(*) FROM roles'));
     }
 } elseif ($id || isset($_GET['new'])) {
@@ -51,7 +51,8 @@ if ($section === 'roles') {
     field('employee_id', 'Assigned employee', $r['employee_id'] ?? '', 'select', options_for('employees'));
     field('role_id', 'Role', $r['role_id'] ?? '', 'select', options_for('roles'), true);
     field('is_active', 'Account status', $r['is_active'] ?? 1, 'select', [1 => 'Active',0 => 'Inactive'], true);
-    field('password', $id ? 'Reset password (optional)' : 'Initial password', '', 'password', [], !$id);
+    $passwordLabel = ($id ? 'Reset password (optional, ' : 'Initial password (') . 'at least ' . MIN_PASSWORD_CHARACTERS . ' characters)';
+    field('password', $passwordLabel, '', 'password', [], !$id, MIN_PASSWORD_CHARACTERS);
     echo '</div>';
     button_action('save', 'Save account', true);
     echo '</form>';

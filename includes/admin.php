@@ -22,7 +22,7 @@ function save_account(array $input, ?int $id): int
         $data = ['role_id' => $role,'employee_id' => $employee,'username' => string_value($input['username'] ?? '', 80),'email' => $email,'is_active' => $active];
         $values = $data;
         if (!$id || ($input['password'] ?? '') !== '') {
-            $values['password_hash'] = password_hash(password_value($input['password'] ?? ''), PASSWORD_DEFAULT);
+            $values['password_hash'] = password_hash(password_value($input['password'] ?? ''), PASSWORD_ARGON2ID);
         }
         if ($id) {
             run_sql('UPDATE users SET ' . implode('=?,', array_keys($values)) . '=? WHERE id=?', [...array_values($values),$id]);
@@ -40,7 +40,7 @@ function create_initial_admin(string $username, string $password, string $action
     return atomic(function () use ($username, $password, $action) {
         $role = id_value(scalar("SELECT id FROM roles WHERE code='ADMIN' FOR UPDATE"));
         ensure(!scalar('SELECT u.id FROM users u WHERE u.role_id=? AND u.is_active=1 LIMIT 1', [$role]), 'An active administrator already exists.');
-        run_sql('INSERT INTO users(role_id,username,password_hash) VALUES(?,?,?)', [$role,$username,password_hash($password, PASSWORD_DEFAULT)]);
+        run_sql('INSERT INTO users(role_id,username,password_hash) VALUES(?,?,?)', [$role,$username,password_hash($password, PASSWORD_ARGON2ID)]);
         $id = inserted_id();
         audit($action, 'users', $id, ['username' => $username], $id);
         return $id;

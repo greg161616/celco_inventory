@@ -70,9 +70,6 @@
 }
 .nav-group + .nav-group { margin-top: .55rem; }
 .nav-group-label {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     margin: .25rem .75rem .4rem;
     padding: .3rem 0;
     color: #a7c0da;
@@ -80,12 +77,7 @@
     font-weight: 700;
     letter-spacing: .105em;
     text-transform: uppercase;
-    cursor: pointer;
-    list-style: none;
 }
-.nav-group-label::-webkit-details-marker { display: none; }
-.nav-group-label > i { font-size: .62rem; transition: transform .12s ease; }
-.nav-group[open] > .nav-group-label > i { transform: rotate(180deg); }
 .nav-group-items { padding-top: .15rem; }
 .nav-item-link {
     position: relative;
@@ -195,6 +187,9 @@
 .form-grid > button, .form-grid > a.btn { justify-self: start; }
 .form-grid + button, .form-grid + .btn { margin-top: 1rem; }
 .field { display: grid; gap: .36rem; min-width: 0; font-size: .84rem; }
+.form-grid:has(> .material-selection) { align-items: start; }
+.material-selection { min-width: 0; }
+.stock-availability:not(:empty) { margin-top: .35rem; font-size: .84rem; color: #384f64; }
 .field > span { color: #384f64; font-weight: 620; }
 .panel > .field { max-width: 40rem; margin-bottom: 1rem; }
 .form-control, .form-select { min-height: 40px; font-size: .88rem; border-color: #bfccd9; border-radius: 6px; color: var(--text-primary); }
@@ -226,7 +221,7 @@ textarea.form-control { min-height: 4.5rem; }
     .stock-lines td, .balance-by-material td { overflow-wrap: normal; }
     .stock-lines th { white-space: nowrap; }
     .stock-lines :is(th, td):is(:nth-child(3), :nth-child(5)),
-    .balance-by-material :is(th, td):nth-child(n+4):nth-child(-n+6),
+    .balance-by-material :is(th, td):nth-child(n+4):not(:last-child),
     .balance-by-unit :is(th, td):nth-child(n+2) {
         white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums;
     }
@@ -294,9 +289,7 @@ body:has(dialog[open]) { overflow: hidden; }
 @media (min-width: 901px) {
     .workspace.menu-compact { --nav-width: 70px; }
     .menu-compact .sidebar-brand { justify-content: center; padding-inline: .5rem; }
-    .menu-compact .brand-lockup > span, .menu-compact .nav-item-link span, .menu-compact .nav-group-label > span { display: none; }
-    .menu-compact .nav-group-label { justify-content: center; margin-inline: 0; padding-block: .4rem; }
-    .menu-compact .nav-group-label > i { font-size: .55rem; }
+    .menu-compact .brand-lockup > span, .menu-compact .nav-item-link span, .menu-compact .nav-group-label { display: none; }
     .menu-compact .nav-item-link { justify-content: center; padding: .45rem; }
     .menu-compact .sidebar-nav { padding-inline: .55rem; }
     .menu-compact .nav-group + .nav-group { border-top: 1px solid #ffffff28; margin-top: .65rem; padding-top: .65rem; }

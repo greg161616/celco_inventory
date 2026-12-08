@@ -10,7 +10,7 @@ function layout_scripts(): void
         'lib/datatables.net-bs5/js/dataTables.bootstrap5.min.js',
         'lib/chart.js/dist/chart.umd.js',
         'js/app.js',
-        'js/forms.js',
+        'js/forms.js?v=' . filemtime(APP_ROOT . '/assets/js/forms.js'),
         'js/dialogs.js',
     ];
     foreach ($scripts as $script): ?>

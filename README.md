@@ -20,7 +20,7 @@ CELCO IMS records the receipt, issue, return, transfer, count and disposal of el
    C:\xampp\php\php.exe cli\create-admin.php
    ```
 
-   Enter a username and a password of 12–72 bytes at the prompts. Once an active administrator exists, manage additional accounts through **Users**. The existing optional token-gated setup page requires an operator-provisioned secret and closes when an active administrator exists. The CLI works without configuring this feature.
+   Enter a username and a password of at least 8 characters at the prompts. New passwords use PHP's Argon2id support. Once an active administrator exists, manage additional accounts through **Users**. The existing optional token-gated setup page requires an operator-provisioned secret and closes when an active administrator exists. The CLI works without configuring this feature.
 
 6. Set company and report details in **Settings**. Add departments, employees, warehouses and materials before entering a receiving or opening document. The base path is detected from the Apache document root. Set `CELCO_BASE_PATH` to the URL path prefix, for example `/stores`, when using a virtual directory or reverse proxy with a different prefix.
 

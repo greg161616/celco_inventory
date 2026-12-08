@@ -20,11 +20,8 @@ function layout_sidebar(string $module, array $navigation): void
     </div>
     <nav class="sidebar-nav" aria-label="Workspace sections">
     <?php foreach ($groups as $heading => $items): ?>
-        <details class="nav-group">
-            <summary class="nav-group-label" aria-label="<?= e($heading) ?>">
-                <span><?= e($heading) ?></span>
-                <i class="bi bi-chevron-down" aria-hidden="true"></i>
-            </summary>
+        <div class="nav-group">
+            <h2 class="nav-group-label"><?= e($heading) ?></h2>
             <div class="nav-group-items">
             <?php foreach ($items as $key => $item):
                 $icon = preg_replace('/^bi[- ](?:bi-)?/', '', $item['icon'] ?? 'grid');
@@ -35,7 +32,7 @@ function layout_sidebar(string $module, array $navigation): void
                 </a>
             <?php endforeach; ?>
             </div>
-        </details>
+        </div>
     <?php endforeach; ?>
     </nav>
 </aside>
