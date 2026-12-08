@@ -44,6 +44,40 @@ function create_request(array $input, array $lines, int $actor, string $number):
         return $id;
     });
 }
+function create_approved_request_issue_draft(array $request, int $actor, array $input): array
+{
+    $employee = scalar('SELECT e.id FROM users u JOIN employees e ON e.id=u.employee_id WHERE u.id=? AND e.is_active=1 AND e.department_id=?', [$request['requested_by'],$request['department_id']]);
+    if (!$employee) {
+        $employee = active_ref('employees', $input['recipient_employee_id'] ?? null, true);
+    }
+    ensure((int)scalar('SELECT department_id FROM employees WHERE id=?', [$employee]) === (int)$request['department_id'], 'Choose a receiving employee in the request department.');
+
+    $lines = rows('SELECT i.id requisition_item_id,i.material_id,i.approved_qty FROM requisition_items i WHERE i.requisition_id=? AND i.approved_qty>0 ORDER BY i.id', [$request['id']]);
+    ensure($lines !== [], 'Approve at least one material before generating an issuance.');
+    $issueLines = [];
+    foreach ($lines as $line) {
+        $issueLines[] = [
+            'material_id' => $line['material_id'],
+            'quantity' => $line['approved_qty'],
+            'from_warehouse_id' => $request['warehouse_id'],
+            'from_condition' => 'GOOD',
+            'requisition_item_id' => $line['requisition_item_id'],
+            'serials' => ''
+        ];
+    }
+    $header = [
+        'document_date' => date('Y-m-d'),
+        'recipient_employee_id' => $employee,
+        'department_id' => $request['department_id'],
+        'project_id' => $request['project_id'],
+        'external_reference' => $request['request_no'],
+        'remarks' => $request['purpose']
+    ];
+    $id = save_document('ISSUE', $header, $issueLines, $actor, doc_number('ISSUE'), false, null, true);
+    $document = row('SELECT id,document_no FROM stock_documents WHERE id=?', [$id]);
+    ensure((bool)$document, 'Generated issuance draft could not be loaded.');
+    return $document;
+}
 function request_transition(int $id, string $action, int $actor, array $input): void
 {
     atomic(function () use ($id, $action, $actor, $input) {
@@ -65,6 +99,7 @@ function request_transition(int $id, string $action, int $actor, array $input): 
             run_sql("UPDATE requisitions SET status='SUBMITTED',submitted_at=NOW() WHERE id=?", [$id]);
             notify_users(recipients('requisition.approve'), 'NEW_REQUEST', $r['request_no'] . ' awaits review.', null, $id);
         } else {
+            $issueDraft = null;
             if ($action === 'cancel') {
                 ensure(can('requisition.create') && $owner && in_array($r['status'], ['DRAFT','SUBMITTED'], true), 'Only the requester can cancel an eligible request.');
                 $status = 'CANCELLED';
@@ -80,13 +115,14 @@ function request_transition(int $id, string $action, int $actor, array $input): 
                         $some = $some || bccomp($q, '0', 3) > 0;
                         run_sql('UPDATE requisition_items SET approved_qty=? WHERE id=?', [$q,$i['id']]);
                     }ensure($some, 'Approve at least one material or reject the request.');
+                    $issueDraft = create_approved_request_issue_draft($r, $actor, $input);
                 }
             }
             run_sql('UPDATE requisitions SET status=? WHERE id=?', [$status,$id]);
             insert_record('requisition_approvals', ['requisition_id' => $id,'decided_by' => $actor,'decision' => $status,'remarks' => $remarks]);
             notify_users([(int)$r['requested_by']], $status, $r['request_no'] . ' · ' . strtolower($status), null, $id);
             if ($status === 'APPROVED') {
-                notify_users(recipients('stock.issue'), 'AWAITING_ISSUE', $r['request_no'] . ' is ready for issuance.', null, $id);
+                notify_users(recipients('stock.issue'), 'AWAITING_ISSUE', $r['request_no'] . ' · issuance draft ' . $issueDraft['document_no'] . ' is ready for warehouse review.', null, $id);
             }
         }
         audit('REQUEST_' . strtoupper($action), 'requisitions', $id, ['remarks' => $remarks]);

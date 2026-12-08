@@ -34,7 +34,11 @@ function attempt_login(string $identifier, string $password): bool
             ensure((bool)scalar('SELECT GET_LOCK(?,3)', [$lock]), 'Try again shortly.');
             $held[] = $lock;
         }
-        $count = scalar("SELECT COUNT(*) FROM audit_logs WHERE action='LOGIN_FAILED' AND created_at>=NOW()-INTERVAL 15 MINUTE AND (ip_address=? OR JSON_UNQUOTE(JSON_EXTRACT(details,'$.account'))=?)", [$ip,$accountHash]);
+        $count = scalar("SELECT COUNT(*) FROM audit_logs f
+            WHERE f.action='LOGIN_FAILED' AND f.created_at>=NOW()-INTERVAL 15 MINUTE
+              AND (f.ip_address=? OR JSON_UNQUOTE(JSON_EXTRACT(f.details,'$.account'))=?)
+              AND NOT EXISTS (SELECT 1 FROM audit_logs r WHERE r.entity_type='login_failure'
+                  AND r.entity_id=f.id AND r.action='LOGIN_LIMIT_RESET')", [$ip,$accountHash]);
         ensure((int)$count < 8, 'Too many attempts. Try again in 15 minutes.');
         $user = $account ? row('SELECT id,password_hash,is_active FROM users WHERE id=? AND (username=? OR email=?)',
             [$account['id'], $identifier, $identifier]) : null;

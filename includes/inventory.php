@@ -27,6 +27,11 @@ function serial_names(mixed $value): array
     ensure(count($names) === count(array_unique(array_map('mb_strtolower', $names))), 'A serial number appears twice.');
     return $names;
 }
+function vat_exclusive_unit_cost(string $gross): string
+{
+    $net = bcdiv(bcmul($gross, '100', 8), '112', 6);
+    return bcadd(bcadd($net, '0.00005', 6), '0', 4);
+}
 function document_line(string $type, array $line): array
 {
     $material = active_ref('materials', $line['material_id'] ?? null);
@@ -58,17 +63,37 @@ function draft_version(int $id): string
     $serials = rows('SELECT x.document_line_id,x.serial_id FROM stock_document_line_serials x JOIN stock_document_lines l ON l.id=x.document_line_id WHERE l.document_id=? ORDER BY x.id', [$id]);
     return hash('sha256', serialize([$header,$lines,$serials]));
 }
-function save_document(string $type, array $header, array $lines, int $actor, string $number, bool $countAdjustment = false, ?int $editId = null): int
+function can_edit_stock_document(array $document, int $actor): bool
+{
+    if ((int)$document['created_by'] === $actor) {
+        return true;
+    }
+    if ($document['document_type'] !== 'ISSUE' || !can('stock.issue')) {
+        return false;
+    }
+    $lineCount = (int)scalar('SELECT COUNT(*) FROM stock_document_lines WHERE document_id=?', [$document['id']]);
+    $unlinkedCount = (int)scalar('SELECT COUNT(*) FROM stock_document_lines WHERE document_id=? AND requisition_item_id IS NULL', [$document['id']]);
+    return $lineCount > 0 && $unlinkedCount === 0;
+}
+function save_document(string $type, array $header, array $lines, int $actor, string $number, bool $countAdjustment = false, ?int $editId = null, bool $allowIncompleteIssueSerials = false): int
 {
     ensure(isset(DOCUMENT_PERMISSIONS[$type]) && $type !== 'REVERSAL', 'Invalid transaction type.');
-    return atomic(function () use ($type, $header, $lines, $actor, $number, $countAdjustment, $editId) {
-        if ($existing = row('SELECT id,created_by,document_type FROM stock_documents WHERE document_no=? FOR UPDATE', [$number])) {
-            ensure($existing['created_by'] == $actor && $existing['document_type'] === $type, 'Document number already used.');
+    return atomic(function () use ($type, $header, $lines, $actor, $number, $countAdjustment, $editId, $allowIncompleteIssueSerials) {
+        $requiredRequestItems = [];
+        if ($existing = row('SELECT id,created_by,document_type,status FROM stock_documents WHERE document_no=? FOR UPDATE', [$number])) {
             if (!$editId) {
+                ensure($existing['created_by'] == $actor && $existing['document_type'] === $type, 'Document number already used.');
                 return (int)$existing['id'];
             }
-            ensure($existing['id'] == $editId && scalar('SELECT status FROM stock_documents WHERE id=?', [$editId]) === 'DRAFT', 'Only your own draft can be edited.');
+            ensure($existing['id'] == $editId && $existing['document_type'] === $type && $existing['status'] === 'DRAFT' && can_edit_stock_document($existing, $actor), 'Only an authorized draft can be edited.');
             ensure(hash_equals(draft_version($editId), (string)($header['version'] ?? '')), 'This draft changed. Reload before editing.');
+            if ($type === 'ISSUE') {
+                $allowIncompleteIssueSerials = $allowIncompleteIssueSerials || (int)scalar('SELECT COUNT(*) FROM stock_document_lines WHERE document_id=? AND requisition_item_id IS NOT NULL', [$editId]) > 0;
+                $requestItems = array_column(rows('SELECT requisition_item_id FROM stock_document_lines WHERE document_id=? ORDER BY id', [$editId]), 'requisition_item_id');
+                if ($requestItems && !in_array(null, $requestItems, true)) {
+                    $requiredRequestItems = array_map('strval', $requestItems);
+                }
+            }
         }
         ensure(count($lines) > 0 && (count($lines) <= 150 || ($countAdjustment && $type === 'ADJUSTMENT')), 'Add between one and 150 material lines.');
         $employee = active_ref('employees', $header['recipient_employee_id'] ?? null, in_array($type, ['ISSUE','RETURN'], true));
@@ -93,8 +118,16 @@ function save_document(string $type, array $header, array $lines, int $actor, st
         }
         $used = [];
         $requestId = null;
+        $submittedRequestItems = [];
         foreach ($lines as $input) {
             $line = document_line($type, $input);
+            if ($type === 'RECEIPT' && !$editId && $line['unit_cost'] !== null) {
+                $line['unit_cost'] = vat_exclusive_unit_cost($line['unit_cost']);
+            }
+            if ($requiredRequestItems) {
+                ensure($line['requisition_item_id'] && in_array((string)$line['requisition_item_id'], $requiredRequestItems, true), 'Keep every approved request line linked to its issuance.');
+                $submittedRequestItems[] = (string)$line['requisition_item_id'];
+            }
             if ($line['requisition_item_id']) {
                 $req = scalar('SELECT requisition_id FROM requisition_items WHERE id=?', [$line['requisition_item_id']]);
                 ensure($req && (!$requestId || $req == $requestId), 'Choose items on the same requisition.');
@@ -103,7 +136,10 @@ function save_document(string $type, array $header, array $lines, int $actor, st
             $lid = insert_record('stock_document_lines', ['document_id' => $id] + $line);
             $serialized = scalar('SELECT is_serialized FROM materials WHERE id=? FOR UPDATE', [$line['material_id']]);
             $names = serial_names($input['serials'] ?? '');
-            ensure($serialized ? bccomp($line['quantity'], (string)count($names), 3) === 0 : !$names, 'Serial count must match the whole-number quantity for tracked material.');
+            $serialsMatch = $serialized
+                ? ($type === 'ISSUE' && $allowIncompleteIssueSerials) || bccomp($line['quantity'], (string)count($names), 3) === 0
+                : !$names;
+            ensure($serialsMatch, 'Serial count must match the whole-number quantity for tracked material.');
             foreach ($names as $name) {
                 $sid = scalar('SELECT id FROM material_serials WHERE material_id=? AND serial_number=?', [$line['material_id'],$name]);
                 if (!$sid && !$line['from_warehouse_id'] && $type !== 'RETURN') {
@@ -113,6 +149,9 @@ function save_document(string $type, array $header, array $lines, int $actor, st
                 $used[$sid] = true;
                 insert_record('stock_document_line_serials', ['document_line_id' => $lid,'serial_id' => $sid]);
             }
+        }
+        if ($requiredRequestItems) {
+            ensure(count($submittedRequestItems) === count($requiredRequestItems) && !array_diff($requiredRequestItems, $submittedRequestItems), 'Keep every approved request line in its issuance.');
         }
         if ($requestId) {
             ensure(!scalar('SELECT COUNT(*) FROM stock_document_lines WHERE document_id=? AND requisition_item_id IS NULL', [$id]), 'Use separate documents for direct and requisition issues.');

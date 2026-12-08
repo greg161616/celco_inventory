@@ -134,7 +134,7 @@ function print_button(): void
     echo '<button type="button" class="btn btn-outline-primary no-print" data-print>Print</button>';
 }
 
-function material_picker(string $name, string $transactionType): void
+function material_catalog(string $transactionType): array
 {
     $inStockOnly = $transactionType !== 'RECEIPT';
     $select = "SELECT m.id,CONCAT(m.material_code,' · ',m.name) label,u.code unit";
@@ -156,6 +156,26 @@ function material_picker(string $name, string $transactionType): void
             $locations[$stock['id']][] = [(string)$stock['warehouse_id'], $stock['stock_condition']];
         }
     }
+    return [$records,$locations,$inStockOnly];
+}
+function material_checklist(string $transactionType, array $selected = []): void
+{
+    [$records,$locations] = material_catalog($transactionType);
+    $selected = array_fill_keys(array_map('strval', $selected), true);
+    echo '<div class="material-choice-list" data-material-choice-list>';
+    foreach (array_column($records, null, 'id') as $material) {
+        $id = (string)$material['id'];
+        $checked = isset($selected[$id]) ? ' checked' : '';
+        $stock = array_key_exists($id, $locations)
+            ? ' data-stock-locations="' . e(json_encode($locations[$id], JSON_THROW_ON_ERROR)) . '"'
+            : '';
+        echo '<label class="material-choice-option" data-material-option><input type="checkbox" value="' . e($id) . '" data-material-choice data-unit="' . e($material['unit']) . '"' . $stock . $checked . '><span><strong>' . e($material['label']) . '</strong><small>' . e($material['unit']) . '</small></span></label>';
+    }
+    echo '</div>';
+}
+function material_picker(string $name, string $transactionType): void
+{
+    [$records,$locations,$inStockOnly] = material_catalog($transactionType);
     $stockAttr = $inStockOnly ? ' data-stock-locations="' . e(json_encode($locations, JSON_THROW_ON_ERROR)) . '"' : '';
     $placeholder = $inStockOnly && !$records ? 'No materials in stock' : 'Select…';
     echo '<div class="material-selection"><label class="field"><span>Material *</span><select class="form-select" name="' . e($name) . '"' . $stockAttr . ' required><option value="">' . $placeholder . '</option>';

@@ -44,7 +44,7 @@ ensure(!$id || $doc, 'Document not found.');
 post_action(function () use ($base, $id, $doc, $actor, $type) {
     $action = $_POST['action'] ?? '';
     if ($action === 'edit') {
-        ensure($doc && $doc['created_by'] == $actor && $doc['status'] === 'DRAFT', 'Only the author may edit a draft.');
+        ensure($doc && $doc['status'] === 'DRAFT' && can_edit_stock_document($doc, $actor), 'Only an authorized user may edit this draft.');
         save_document($type, $_POST, $_POST['lines'] ?? [], $actor, $doc['document_no'], false, $id);
         return $base . '&id=' . $id;
     }
@@ -59,8 +59,9 @@ post_action(function () use ($base, $id, $doc, $actor, $type) {
         require_permission('stock.reverse');
         reverse_document($id, $actor, (string)($_POST['reason'] ?? ''), $type);
     } elseif ($action === 'cancel') {
-        atomic(function () use ($id, $actor) {
-            ensure(run_sql("UPDATE stock_documents SET status='CANCELLED' WHERE id=? AND status='DRAFT' AND created_by=?", [$id,$actor])->rowCount() === 1, 'Only the author may cancel a draft.');
+        atomic(function () use ($id, $actor, $doc) {
+            ensure($doc && $doc['status'] === 'DRAFT' && can_edit_stock_document($doc, $actor), 'Only an authorized user may cancel this draft.');
+            ensure(run_sql("UPDATE stock_documents SET status='CANCELLED' WHERE id=? AND status='DRAFT'", [$id])->rowCount() === 1, 'Draft is no longer available to cancel.');
             audit('CANCEL', 'stock_documents', $id);
         });
     } else {
@@ -72,10 +73,11 @@ layout_start($typeLabels[$type], $module);
 $currencyLabel = currency_symbol(setting('currency', 'PHP'));
 $editing = $doc && isset($_GET['edit']);
 if ($editing) {
-    ensure($doc['created_by'] == $actor && $doc['status'] === 'DRAFT', 'Only the author may edit a draft.');
+    ensure($doc['status'] === 'DRAFT' && can_edit_stock_document($doc, $actor), 'Only an authorized user may edit this draft.');
 }
 if ($doc && !$editing) {
-    if ($doc['status'] === 'DRAFT' && $doc['created_by'] == $actor) {
+    $canEditDraft = $doc['status'] === 'DRAFT' && can_edit_stock_document($doc, $actor);
+    if ($canEditDraft) {
         page_link($base . '&id=' . $id . '&edit=1', 'Edit draft');
     }
     page_link($base, 'History', 'btn btn-outline-primary stock-history-link');
@@ -88,7 +90,8 @@ if ($doc && !$editing) {
     $lines = rows("SELECT l.id,m.material_code,m.name,l.quantity,u.code unit,l.unit_cost,CONCAT(w1.name,' / ',l.from_condition) source,CONCAT(w2.name,' / ',l.to_condition) destination,l.requisition_item_id,l.return_of_line_id,l.remarks,(SELECT GROUP_CONCAT(s.serial_number ORDER BY s.serial_number SEPARATOR ', ') FROM stock_document_line_serials x JOIN material_serials s ON s.id=x.serial_id WHERE x.document_line_id=l.id) serials FROM stock_document_lines l JOIN materials m ON m.id=l.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN warehouses w1 ON w1.id=l.from_warehouse_id LEFT JOIN warehouses w2 ON w2.id=l.to_warehouse_id WHERE l.document_id=?", [$id]);
     $lineColumns = [
         'id' => 'Line', 'name' => 'Material', 'quantity' => 'Quantity',
-        'unit' => 'Unit', 'unit_cost' => 'Unit cost (' . $currencyLabel . ')'
+        'unit' => 'Unit',
+        'unit_cost' => $type === 'RECEIPT' ? 'Unit cost, VAT-exclusive (' . $currencyLabel . ')' : 'Unit cost (' . $currencyLabel . ')'
     ];
     $optionalColumns = [
         'source' => 'From', 'destination' => 'To', 'serials' => 'Serials',
@@ -109,7 +112,7 @@ if ($doc && !$editing) {
     echo '</article><form method="post" class="no-print">' . csrf_field();
     if ($doc['status'] === 'DRAFT') {
         button_action('post', $type === 'DISPOSAL' ? 'Approve and post' : 'Post document', true);
-        if ($doc['created_by'] == $actor) {
+        if ($canEditDraft) {
             button_action('cancel', 'Cancel draft', true);
         }
     } elseif ($doc['status'] === 'POSTED' && !$reverse && can('stock.reverse')) {
@@ -139,7 +142,9 @@ if ($doc && !$editing) {
             $line['serials'] = implode("\n", $assigned[$line['id']] ?? []);
         }unset($line);
     }
-    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-request-id="' . e($type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e(draft_version($id)) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2><div class="form-grid">';
+    $requestLinkedDraft = $editing && $type === 'ISSUE' && $prefill
+        && count(array_filter($prefill, static fn($line) => $line['requisition_item_id'] !== null)) === count($prefill);
+    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-material-wizard' . ($requestLinkedDraft ? ' data-request-linked' : '') . ' data-request-id="' . e($type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e(draft_version($id)) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2><div class="form-grid">';
     field('document_date', 'Document date', $doc['document_date'] ?? date('Y-m-d'), 'date', [], true);
     field('external_reference', 'Delivery, PO or work reference', $doc['external_reference'] ?? '');
     if ($type === 'RECEIPT') {
@@ -152,11 +157,18 @@ if ($doc && !$editing) {
         field('project_id', 'Project / work order', $doc['project_id'] ?? '', 'select', options_for('projects'));
     }
     field('remarks', 'Purpose / inspection remarks', $doc['remarks'] ?? '', 'textarea', [], in_array($type, ['ISSUE','RETURN','ADJUSTMENT','DISPOSAL'], true));
-    echo '</div><h2>Material lines</h2><div data-lines><fieldset class="panel" data-line><legend>Material line</legend><div class="form-grid">';
+    echo '</div>';
+    $selectedMaterials = array_column($prefill, 'material_id');
+    echo '<section data-material-picker' . ($editing ? ' hidden' : '') . '><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';
+    material_checklist($type, $selectedMaterials);
+    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details' . ($editing ? '' : ' hidden') . '><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back' . ($requestLinkedDraft ? ' hidden' : '') . '>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Material line</legend><div class="form-grid">';
     material_picker('lines[0][material_id]', $type);
     field('lines[0][quantity]', 'Quantity', '', 'text', [], true);
     if (in_array($type, ['RECEIPT','OPENING','ISSUE','RETURN'], true)) {
-        field('lines[0][unit_cost]', 'Unit cost (' . $currencyLabel . ')');
+        $costLabel = $type === 'RECEIPT'
+            ? ($editing ? 'Unit cost (VAT-exclusive; already adjusted)' : 'Unit cost (including 12% VAT; removed on save)')
+            : 'Unit cost (' . $currencyLabel . ')';
+        field('lines[0][unit_cost]', $costLabel);
     }
     if ($type === 'ADJUSTMENT') {
         field('lines[0][direction]', 'Direction', '', 'select', ['IN' => 'Increase','OUT' => 'Decrease'], true);
@@ -165,13 +177,21 @@ if ($doc && !$editing) {
         field('lines[0][from_warehouse_id]', 'Source warehouse', setting('default_warehouse'), 'select', $wh);
         field('lines[0][from_condition]', 'Source condition', $type === 'DISPOSAL' ? 'DAMAGED' : 'GOOD', 'select', $type === 'ISSUE' ? ['GOOD' => 'GOOD'] : $condition);
     }
+    if ($type === 'RECEIPT') {
+        echo '<input type="hidden" name="lines[0][to_warehouse_id]" value="' . e($receivingWarehouse) . '">';
+    } elseif (in_array($type, ['RETURN','OPENING','TRANSFER','ADJUSTMENT'], true)) {
+        field('lines[0][to_warehouse_id]', 'Destination warehouse', setting('default_warehouse'), 'select', $wh);
+    }
     if (in_array($type, ['RETURN','RECEIPT','OPENING','TRANSFER','ADJUSTMENT'], true)) {
-        field('lines[0][to_warehouse_id]', 'Destination warehouse', $type === 'RECEIPT' ? $receivingWarehouse : setting('default_warehouse'), 'select', $wh);
-        field('lines[0][to_condition]', 'Destination condition', 'GOOD', 'select', $condition);
+        field('lines[0][to_condition]', $type === 'RECEIPT' ? 'Condition' : 'Destination condition', 'GOOD', 'select', $condition);
     }
     if ($type === 'ISSUE') {
-        $opts = array_column(rows("SELECT f.requisition_item_id,CONCAT(r.request_no,' · ',m.name,' · ',f.remaining_qty,' ',u.code,' · ',w.name) label FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN warehouses w ON w.id=r.warehouse_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id WHERE r.status IN ('APPROVED','PARTIALLY_ISSUED') AND f.remaining_qty>0 ORDER BY r.id DESC"), 'label', 'requisition_item_id');
-        field('lines[0][requisition_item_id]', 'Approved request line (blank for direct issue)', '', 'select', $opts);
+        if ($requestLinkedDraft) {
+            echo '<input type="hidden" name="lines[0][requisition_item_id]" value="">';
+        } else {
+            $opts = array_column(rows("SELECT f.requisition_item_id,CONCAT(r.request_no,' · ',m.name,' · ',f.remaining_qty,' ',u.code,' · ',w.name) label FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN warehouses w ON w.id=r.warehouse_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id WHERE r.status IN ('APPROVED','PARTIALLY_ISSUED') AND f.remaining_qty>0 ORDER BY r.id DESC"), 'label', 'requisition_item_id');
+            field('lines[0][requisition_item_id]', 'Approved request line (blank for direct issue)', '', 'select', $opts);
+        }
     }
     if ($type === 'RETURN') {
         $opts = array_column(rows("SELECT l.id,CONCAT(d.document_no,' · ',m.name,' · ',l.quantity,' ',u.code) label FROM stock_document_lines l JOIN stock_documents d ON d.id=l.document_id JOIN materials m ON m.id=l.material_id JOIN units u ON u.id=m.unit_id WHERE d.document_type='ISSUE' AND d.status='POSTED' AND NOT EXISTS(SELECT 1 FROM stock_documents r WHERE r.reverses_document_id=d.id AND r.status='POSTED') ORDER BY d.id DESC"), 'label', 'id');
@@ -179,8 +199,9 @@ if ($doc && !$editing) {
     }
     field('lines[0][serials]', 'Serial numbers (one per line)', '', 'textarea');
     field('lines[0][remarks]', 'Line remarks');
-    echo '</div><div data-serial-options></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line>Add material line</button> ';
+    echo '</div><div data-serial-options></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line' . ($requestLinkedDraft ? ' hidden' : '') . '>Add another material line</button></section><div data-material-save' . ($editing ? '' : ' hidden') . '>';
     button_action($editing ? 'edit' : 'create', 'Save draft for review');
+    echo '</div>';
     echo '</form>';
 } else {
     echo '<nav class="stock-transaction-tabs" aria-label="Stock transaction types">';
@@ -199,7 +220,16 @@ if ($doc && !$editing) {
     $q = '%' . string_value($_GET['q'] ?? '',100,false) . '%';
     $args = [$type,$q,$q];
     $where = ' WHERE document_type=? AND (document_no LIKE ? OR external_reference LIKE ?)';
-    table_html(['document_no' => 'Document','document_date' => 'Date','status' => 'Status','external_reference' => 'Reference'],rows("SELECT id,document_no,document_date,status,external_reference FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),fn ($r) => page_link($base . '&id=' . $r['id'],'Review'));
+    table_html(
+        ['document_no' => 'Document','document_date' => 'Date','status' => 'Status','external_reference' => 'Reference'],
+        rows("SELECT id,created_by,document_type,document_no,document_date,status,external_reference FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),
+        function ($r) use ($base, $actor) {
+            page_link($base . '&id=' . $r['id'], 'Review');
+            if ($r['status'] === 'DRAFT' && can_edit_stock_document($r, $actor)) {
+                page_link($base . '&id=' . $r['id'] . '&edit=1', 'Edit');
+            }
+        }
+    );
     pager((int)scalar("SELECT COUNT(*) FROM stock_documents $where",$args));
 }
 layout_end();

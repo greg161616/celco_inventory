@@ -30,6 +30,7 @@ if ($r) {
     document_print_controls('REQUISITION', $id);
     echo '<section class="panel"><h2>' . e($r['request_no']) . '</h2><p>' . e(implode(' · ', array_filter([$r['status'],$r['department'],$r['requester'],$r['warehouse'],$r['project']]))) . '</p><p>' . e($r['purpose']) . '</p></section>';
     $lines = request_lines($id);
+    $issueDraft = row("SELECT d.id,d.document_no FROM stock_documents d JOIN stock_document_lines l ON l.document_id=d.id JOIN requisition_items i ON i.id=l.requisition_item_id WHERE i.requisition_id=? AND d.document_type='ISSUE' AND d.status='DRAFT' GROUP BY d.id,d.document_no ORDER BY d.id DESC LIMIT 1", [$id]);
     $columns = ['material' => 'Material', 'unit' => 'Unit'];
     if (array_filter($lines, fn ($line) => strcasecmp($line['unit'], 'M') === 0)) {
         $columns['installation_name'] = 'Installee / installation';
@@ -49,20 +50,32 @@ if ($r) {
         foreach ($lines as $l) {
             field('approved[' . $l['requisition_item_id'] . ']', $l['material'] . ' · approve (' . $l['unit'] . ')', $l['requested_qty']);
         }
+        $requesterEmployee = scalar('SELECT e.id FROM users u JOIN employees e ON e.id=u.employee_id WHERE u.id=? AND e.is_active=1 AND e.department_id=?', [$r['requested_by'],$r['department_id']]);
+        if (!$requesterEmployee) {
+            $employeeOptions = array_column(rows('SELECT id,full_name label FROM employees WHERE is_active=1 AND department_id=? ORDER BY full_name', [$r['department_id']]), 'label', 'id');
+            echo '<p>The requester has no active employee linked. Choose a receiving employee to generate the issuance draft if you approve this request.</p>';
+            field('recipient_employee_id', 'Receiving employee (required to approve)', '', 'select', $employeeOptions);
+        }
         field('remarks', 'Decision remarks', '', 'textarea');
         button_action('approve', 'Approve quantities', true);
         button_action('reject', 'Reject request', true);
     } elseif ($r['status'] === 'SUBMITTED') {
         echo '<p>Waiting for approval. Warehouse can release these materials after an approver other than the requester approves the quantities.</p>';
     }echo '</form>';
-    if (can('stock.issue') && in_array($r['status'], ['APPROVED','PARTIALLY_ISSUED'], true)) {
+    if ($issueDraft) {
+        echo '<p>Issuance draft ' . e($issueDraft['document_no']) . ' was generated after approval and is waiting for warehouse review.</p>';
+        if (can('stock.issue')) {
+            page_link('modules/stock-transactions/index.php?type=ISSUE&id=' . $issueDraft['id'], 'Review issuance draft');
+        }
+    } elseif (can('stock.issue') && in_array($r['status'], ['APPROVED','PARTIALLY_ISSUED'], true)) {
         page_link('modules/stock-transactions/index.php?type=ISSUE&new=1&request=' . $id, 'Prepare issuance');
     }
     echo '<h2>Decision history</h2>';
     table_html(['decided_at' => 'Time','username' => 'Reviewer','decision' => 'Decision','remarks' => 'Remarks'], rows('SELECT a.decided_at,u.username,a.decision,a.remarks FROM requisition_approvals a JOIN users u ON u.id=a.decided_by WHERE requisition_id=? ORDER BY a.id', [$id]));
 } elseif (isset($_GET['new'])) {
     require_permission('requisition.create');
-    echo '<form class="panel" method="post" data-lines-form data-requisition-form data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . submission_field('REQ') . '<p>Requester · ' . e($user['username']) . '</p><div class="form-grid">';
+    page_link($base, 'All requests');
+    echo '<form class="panel" method="post" data-lines-form data-material-wizard data-requisition-form data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . submission_field('REQ') . '<p>Requester · ' . e($user['username']) . '</p><div class="form-grid">';
     if (can('users.manage')) {
         $options = array_column(rows("SELECT u.id,u.username FROM users u WHERE u.is_active=1 AND EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=u.role_id AND p.code='requisition.create') ORDER BY u.username"), 'username', 'id');
         field('requested_by', 'Requester', $actor, 'select', $options, true);
@@ -71,17 +84,19 @@ if ($r) {
     field('warehouse_id', 'Warehouse', setting('default_warehouse'), 'select', options_for('warehouses'), true);
     field('project_id', 'Project', '', 'select', options_for('projects'));
     field('purpose', 'Purpose', '', 'textarea', [], true);
-    echo '</div><div data-lines><fieldset class="panel" data-line><legend>Requested material</legend><div class="form-grid">';
+    echo '</div><section data-material-picker><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';
+    material_checklist('REQUISITION');
+    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details hidden><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Requested material</legend><div class="form-grid">';
     material_picker('lines[0][material_id]', 'REQUISITION');
     field('lines[0][quantity]', 'Requested quantity', '', 'text', [], true);
     echo '<label class="field" data-installation-field hidden><span>Installee / installation name *</span><input class="form-control" type="text" name="lines[0][installation_name]" maxlength="255"></label>';
     field('lines[0][remarks]', 'Remarks');
-    echo '</div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-light" data-add-line>Add material</button> ';
+    echo '</div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div></section><div data-material-save hidden>';
     button_action('create', 'Submit for approval');
-    echo '</form>';
+    echo '</div></form>';
 } else {
     if (can('requisition.create')) {
-        dialog_link($base . '?new=1', 'New request', 'btn btn-primary');
+        page_link($base . '?new=1', 'New request', 'btn btn-primary');
     }$all = can('requisition.approve') || can('stock.issue');
     $q = '%' . string_value($_GET['q'] ?? '', 80, false) . '%';
     $where = ' WHERE request_no LIKE ?' . ($all ? '' : ' AND requested_by=?');

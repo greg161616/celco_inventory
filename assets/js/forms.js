@@ -103,17 +103,79 @@
   function initialize(form) {
     if (form.dataset.linesInitialized) return;
     const lines = form.querySelector('[data-lines]');
-    let next = 1;
+    const materialWizard = form.hasAttribute('data-material-wizard');
+    let next = materialWizard ? 0 : 1;
     const template = lines.querySelector('[data-line]').cloneNode(true);
     const materialSelector = '[name$="[material_id]"]';
     const materialTemplate = template.querySelector(materialSelector);
     const requisitionWarehouse = form.hasAttribute('data-requisition-form') ? form.elements.warehouse_id : null;
     const stockLocations = JSON.parse(materialTemplate.dataset.stockLocations || 'null');
+    const requestLinesByMaterial = new Map();
+    let requestWarehouse = '';
+    const materialPickerPanel = form.querySelector('[data-material-picker]');
+    const materialDetailsPanel = form.querySelector('[data-material-details]');
+    const materialSavePanel = form.querySelector('[data-material-save]');
+    const materialCount = form.querySelector('[data-material-count]');
     materialTemplate.removeAttribute('data-stock-locations');
     const stockRequests = new WeakMap();
+    if (materialWizard) lines.replaceChildren();
+
+    function materialChoices() {
+      return Array.from(form.querySelectorAll('[data-material-choice]'));
+    }
+
+    function updateMaterialCount() {
+      if (!materialCount) return;
+      const selected = materialChoices().filter(input => input.checked).length;
+      const visible = form.querySelectorAll('[data-material-option]:not([hidden])').length;
+      materialCount.textContent = selected
+        ? selected + ' material' + (selected === 1 ? '' : 's') + ' selected.'
+        : visible ? 'Select one or more materials.' : requisitionWarehouse ? 'No materials with GOOD stock in the selected warehouse.' : 'No materials available.';
+    }
+
+    function filterMaterialChoices() {
+      if (!materialWizard || !requisitionWarehouse || !materialPickerPanel || materialPickerPanel.hidden) return;
+      const warehouse = requisitionWarehouse.value;
+      for (const input of materialChoices()) {
+        const locations = JSON.parse(input.dataset.stockLocations || '[]');
+        const available = !warehouse || locations.some(([id]) => id === warehouse);
+        input.closest('[data-material-option]').hidden = !available;
+        if (!available) input.checked = false;
+      }
+      updateMaterialCount();
+    }
+
+    function showMaterialDetails() {
+      materialPickerPanel.hidden = true;
+      materialDetailsPanel.hidden = false;
+      materialSavePanel.hidden = false;
+      materialDetailsPanel.querySelector('[name$="[quantity]"]')?.focus();
+    }
+
+    function ensureMaterialChoice(item) {
+      const existing = materialChoices().find(input => input.value === String(item.material_id));
+      if (existing) return existing;
+      const option = document.createElement('label');
+      option.className = 'material-choice-option';
+      option.dataset.materialOption = '';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = item.material_id;
+      checkbox.dataset.materialChoice = '';
+      checkbox.dataset.unit = item.unit || '';
+      const text = document.createElement('span');
+      const name = document.createElement('strong');
+      name.textContent = item.material;
+      const unit = document.createElement('small');
+      unit.textContent = item.unit || '';
+      text.append(name, unit);
+      option.append(checkbox, text);
+      materialPickerPanel.querySelector('[data-material-choice-list]').append(option);
+      return checkbox;
+    }
 
     function filterMaterials(line) {
-      if (!stockLocations) return;
+      if (!stockLocations || materialWizard) return;
       const direction = line.querySelector('[name$="[direction]"]');
       const useSource = !direction || direction.value === 'OUT';
       const warehouse = requisitionWarehouse ? requisitionWarehouse.value : useSource && line.querySelector('[name$="[from_warehouse_id]"]')?.value;
@@ -132,7 +194,7 @@
     function restoreMaterial(line, item) {
       filterMaterials(line);
       const material = line.querySelector(materialSelector);
-      if (!stockLocations && !Array.from(material.options).some(option => option.value === String(item.material_id))) {
+      if ((!stockLocations || materialWizard) && !Array.from(material.options).some(option => option.value === String(item.material_id))) {
         material.add(new Option(item.material, item.material_id));
       }
       material.value = item.material_id;
@@ -144,16 +206,30 @@
       }
     }
 
-    form.dataset.linesInitialized = 'true';
-    filterMaterials(lines.firstElementChild);
-    form.querySelector('[data-add-line]').addEventListener('click', () => {
+    function appendLine() {
       const line = template.cloneNode(true);
       line.querySelectorAll('[name]').forEach(el => { el.name = el.name.replace('[0]', '[' + next + ']'); });
       next++;
       lines.append(line);
       filterMaterials(line);
       updateInstallationField(line);
-      line.querySelector('input,select')?.focus();
+      return line;
+    }
+
+    form.dataset.linesInitialized = 'true';
+    if (!materialWizard) filterMaterials(lines.firstElementChild);
+    const addLineButton = form.querySelector('[data-add-line]');
+    if (addLineButton) addLineButton.addEventListener('click', () => {
+      const line = appendLine();
+      if (materialWizard) {
+        line.dataset.materialExtraLine = '';
+        line.querySelector('legend').textContent = 'Additional material line';
+        const destination = line.querySelector('[name$="[to_warehouse_id]"]');
+        if (destination && form.elements.warehouse_id) destination.value = form.elements.warehouse_id.value;
+        line.querySelector(materialSelector).focus();
+      } else {
+        line.querySelector('input,select')?.focus();
+      }
     });
     form.addEventListener('click', async event => {
       const remove = event.target.closest('[data-remove-line]');
@@ -239,15 +315,95 @@
     }
     const prefill = JSON.parse(form.dataset.linesPrefill || '[]');
     prefill.forEach((item,index) => {
-      if(index) form.querySelector('[data-add-line]').click();
-      const line=lines.lastElementChild;
+      let line;
+      if (materialWizard) {
+        line = appendLine();
+      } else {
+        if (index) addLineButton.click();
+        line = lines.lastElementChild;
+      }
       for(const element of line.querySelectorAll('[name]')){
         const key=element.name.match(/\[([^\]]+)\]$/)?.[1];
         if(!key || key==='material_id' || !(key in item)) continue;
         element.value=item[key] ?? '';
       }
       restoreMaterial(line, item);
+      if (materialWizard) {
+        const destination = line.querySelector('[name$="[to_warehouse_id]"]');
+        if (destination && form.elements.warehouse_id) destination.value = form.elements.warehouse_id.value;
+        line.querySelector('legend').textContent = line.querySelector(materialSelector).selectedOptions[0].textContent;
+      }
     });
+    if (materialWizard) {
+      filterMaterialChoices();
+      updateMaterialCount();
+      if (prefill.length) showMaterialDetails();
+      materialPickerPanel.addEventListener('input', event => {
+        if (!event.target.matches('[data-material-search]')) return;
+        const query = event.target.value.trim().toLocaleLowerCase();
+        form.querySelectorAll('[data-material-option]').forEach(option => {
+          option.hidden = !option.textContent.toLocaleLowerCase().includes(query);
+        });
+      });
+      materialPickerPanel.addEventListener('change', event => {
+        if (event.target.matches('[data-material-choice]')) updateMaterialCount();
+      });
+      if ((form.dataset.requestId || form.hasAttribute('data-request-linked')) && addLineButton) addLineButton.hidden = true;
+      if (form.dataset.requestId) {
+        materialPickerPanel.querySelector('[data-material-proceed]').disabled = true;
+        materialCount.textContent = 'Loading approved request materials…';
+      }
+      materialPickerPanel.querySelector('[data-material-proceed]').addEventListener('click', () => {
+        const selected = materialChoices().filter(input => input.checked);
+        if (!selected.length) {
+          materialCount.textContent = 'Select at least one material before proceeding.';
+          return;
+        }
+        lines.replaceChildren();
+        next = 0;
+        selected.forEach(input => {
+          const line = appendLine();
+          line.querySelector(materialSelector).value = input.value;
+          const requestLine = requestLinesByMaterial.get(input.value);
+          if (requestLine) {
+            const material = line.querySelector(materialSelector);
+            if (!material.selectedOptions[0]?.value) {
+              const option = new Option(requestLine.material, requestLine.material_id);
+              option.dataset.unit = requestLine.unit || '';
+              material.add(option);
+              material.value = requestLine.material_id;
+            }
+            line.querySelector('[name$="[requisition_item_id]"]').value = requestLine.requisition_item_id;
+            line.querySelector('[name$="[from_warehouse_id]"]').value = requestWarehouse;
+            line.querySelector('[name$="[quantity]"]').value = requestLine.remaining_qty;
+          }
+          const destination = line.querySelector('[name$="[to_warehouse_id]"]');
+          if (destination && form.elements.warehouse_id) destination.value = form.elements.warehouse_id.value;
+          line.querySelector('legend').textContent = input.closest('[data-material-option]').querySelector('strong').textContent;
+          if (requestLine) restoreMaterial(line, requestLine);
+          updateInstallationField(line);
+          refreshStock(line);
+        });
+        showMaterialDetails();
+      });
+      materialDetailsPanel.querySelector('[data-material-back]').addEventListener('click', async () => {
+        const confirmed = await window.CelcoUI.confirm('Change selected materials?', 'Material line details will be cleared.', true, 'Change materials');
+        if (!confirmed) return;
+        lines.replaceChildren();
+        next = 0;
+        materialPickerPanel.hidden = false;
+        materialDetailsPanel.hidden = true;
+        materialSavePanel.hidden = true;
+        filterMaterialChoices();
+        materialPickerPanel.querySelector('[data-material-search]').focus();
+      });
+      form.addEventListener('submit', event => {
+        if (materialDetailsPanel.hidden || !lines.children.length) {
+          event.preventDefault();
+          materialPickerPanel.querySelector('[data-material-proceed]').focus();
+        }
+      });
+    }
     lines.querySelectorAll('[data-line]').forEach(updateInstallationField);
     if (form.querySelector('[data-installation-field]')) {
       form.addEventListener('submit', event => {
@@ -263,6 +419,29 @@
       if (!response.ok || !result.success) throw Error(result.message);
       const {header,lines: requested} = result.data;
       for(const key of ['department_id','project_id']) form.elements[key].value=header[key] ?? '';
+      if (materialWizard) {
+        requestWarehouse = String(header.warehouse_id);
+        const allowed = new Set();
+        requested.forEach(item => {
+          const materialId = String(item.material_id);
+          allowed.add(materialId);
+          requestLinesByMaterial.set(materialId, item);
+          const choice = ensureMaterialChoice(item);
+          choice.checked = true;
+          choice.closest('[data-material-option]').hidden = false;
+        });
+        for (const choice of materialChoices()) {
+          if (!allowed.has(choice.value)) {
+            choice.checked = false;
+            choice.closest('[data-material-option]').hidden = true;
+          }
+        }
+        updateMaterialCount();
+        const proceed = materialPickerPanel.querySelector('[data-material-proceed]');
+        proceed.disabled = requested.length === 0;
+        if (!requested.length) materialCount.textContent = 'This request has no remaining materials to issue.';
+        return;
+      }
       requested.forEach((item,index)=>{
         if(index) form.querySelector('[data-add-line]').click();
         const line=lines.lastElementChild;
@@ -272,10 +451,14 @@
         restoreMaterial(line, item);
       });
     }
-    loadRequest().catch(error=>{form.querySelector('[data-stock-info]').textContent=error.message;});
+    loadRequest().catch(error=>{
+      if (materialCount) materialCount.textContent = error.message;
+      else window.CelcoUI.toast(error.message, 'danger');
+    });
     form.addEventListener('change', event => {
       if(event.target.matches('[name="warehouse_id"]')){
         lines.querySelectorAll('[name$="[to_warehouse_id]"]').forEach(field=>{field.value=event.target.value;});
+        filterMaterialChoices();
         for (const line of lines.querySelectorAll('[data-line]')) {
           if (requisitionWarehouse) {
             filterMaterials(line);
