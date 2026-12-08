@@ -2,7 +2,7 @@
 
 ## Sign in and find work
 
-Sign in with your CELCO account. Your account menu contains password change and sign-out. The sidebar lists the functions your role can access. An administrator manages accounts, employee assignments, roles and permissions. Every page and transaction action checks the current account on the server.
+Sign in with your CELCO username or the email address saved on your account, together with your password. Your account menu contains password change and sign-out. The sidebar lists the functions your role can access. An administrator manages accounts, employee assignments, roles and permissions. Every page and transaction action checks the current account on the server.
 
 The overview shows material and warehouse counts, stock exceptions, requisitions, activities and charts. The date range applies to dated activity. Current balances describe present stock. The monthly receipt and issue chart counts distinct documents. Availability uses GOOD stock. The notification bell shows unread events and links to history.
 

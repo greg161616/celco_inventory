@@ -7,7 +7,12 @@ $adminSetupComplete=!empty($_SESSION['admin_setup_complete']);
 unset($_SESSION['admin_setup_complete']);
 if($_SERVER['REQUEST_METHOD']==='POST') {
     verify_csrf();
-    try { if(attempt_login(string_value($_POST['username']??'',80),is_string($_POST['password']??null) ? $_POST['password'] : '')) redirect_to(''); $error='The username or password is incorrect.'; }
+    try {
+        $identifier = string_value($_POST['username'] ?? '', 190);
+        $password = is_string($_POST['password'] ?? null) ? $_POST['password'] : '';
+        if (attempt_login($identifier, $password)) redirect_to('');
+        $error = 'The sign-in details are incorrect.';
+    }
     catch(Throwable $exception){$error=friendly_error($exception);}
 }
 ?><!doctype html>
@@ -28,7 +33,7 @@ if($_SERVER['REQUEST_METHOD']==='POST') {
     <?php if($adminSetupComplete): ?><p role="status">Administrator created. You can now sign in.</p><?php endif; ?>
     <?php if($error): ?><p role="alert"><?= e($error) ?></p><?php endif; ?>
     <form method="post"><?= csrf_field() ?>
-        <label>Username<input name="username" maxlength="80" autocomplete="username" required autofocus></label>
+        <label>Username or email<input name="username" type="text" maxlength="190" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
         <button>Sign in</button>
     </form><small>For account access, contact your system administrator.</small>

@@ -17,11 +17,16 @@ function clear_session(): void
         session_regenerate_id(true);
     }
 }
-function attempt_login(string $name, string $password): bool
+function attempt_login(string $identifier, string $password): bool
 {
     $ip = $_SERVER['REMOTE_ADDR'] ?? 'local';
+    // Preserve existing usernames when one matches another account's email.
+    $account = row('SELECT id,username FROM users WHERE username=? OR email=? ORDER BY (username=?) DESC LIMIT 1',
+        [$identifier, $identifier, $identifier]);
+    $accountName = mb_strtolower($account['username'] ?? $identifier);
+    $accountHash = hash('sha256', $accountName);
     // Serialize attempts per address and account across concurrent PHP workers.
-    $locks = ['ip:' . $ip,'user:' . mb_strtolower($name)];
+    $locks = ['ip:' . $ip,'user:' . $accountName];
     $held = [];
     try {
         foreach ($locks as $key) {
@@ -29,12 +34,13 @@ function attempt_login(string $name, string $password): bool
             ensure((bool)scalar('SELECT GET_LOCK(?,3)', [$lock]), 'Try again shortly.');
             $held[] = $lock;
         }
-        $count = scalar("SELECT COUNT(*) FROM audit_logs WHERE action='LOGIN_FAILED' AND created_at>=NOW()-INTERVAL 15 MINUTE AND (ip_address=? OR JSON_UNQUOTE(JSON_EXTRACT(details,'$.account'))=?)", [$ip,hash('sha256', mb_strtolower($name))]);
+        $count = scalar("SELECT COUNT(*) FROM audit_logs WHERE action='LOGIN_FAILED' AND created_at>=NOW()-INTERVAL 15 MINUTE AND (ip_address=? OR JSON_UNQUOTE(JSON_EXTRACT(details,'$.account'))=?)", [$ip,$accountHash]);
         ensure((int)$count < 8, 'Too many attempts. Try again in 15 minutes.');
-        $user = row('SELECT id,password_hash,is_active FROM users WHERE username=?', [$name]);
+        $user = $account ? row('SELECT id,password_hash,is_active FROM users WHERE id=? AND (username=? OR email=?)',
+            [$account['id'], $identifier, $identifier]) : null;
         $valid = verify_account_password($password, $user['password_hash'] ?? '$argon2id$v=19$m=65536,t=4,p=1$ZUpHMzlNYVJKc1Y2c3F3Lw$Cw1JMRKOfFsv/C87tiIh4lnpjVLei4agjt6SZ2gS4hM');
         if (!$user || !$valid || !$user['is_active']) {
-            audit('LOGIN_FAILED', 'users', null, ['account' => hash('sha256', mb_strtolower($name))]);
+            audit('LOGIN_FAILED', 'users', null, ['account' => $accountHash]);
             return false;
         }
         atomic(function () use ($user) {
