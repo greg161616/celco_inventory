@@ -2,11 +2,7 @@
 
 declare(strict_types=1);
 
-/**
- * Each SQL template has one FILTERS marker after its fixed predicates.
- * Filters and sort expressions are server-owned. Bind user values to placeholders.
- * An array of filter expressions matches either endpoint of a transfer.
- */
+
 function report_definitions(): array
 {
     $make = static fn (
