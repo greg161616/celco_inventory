@@ -6,11 +6,13 @@ require_once __DIR__ . '/catalog.php';
 
 function format_stock_balance_quantities(array $record): array
 {
-    foreach (['available_qty', 'total_qty'] as $column) {
-        $quantity = (string)$record[$column];
-        if (str_contains($quantity, '.')) {
-            $record[$column] = rtrim(rtrim($quantity, '0'), '.');
+    foreach (['quantity', 'unit_cost', 'total_cost'] as $column) {
+        if (!array_key_exists($column, $record) || $record[$column] === null) {
+            continue;
         }
+        [$whole, $fraction] = array_pad(explode('.', bcadd((string)$record[$column], '0', 2), 2), 2, '');
+        $whole = preg_replace('/\B(?=(\d{3})+(?!\d))/', ',', $whole);
+        $record[$column] = $whole . '.' . $fraction;
     }
     return $record;
 }
@@ -19,7 +21,6 @@ function render_stock_balance_view(string $formAction): void
 {
     $query = string_value($_GET['q'] ?? '', 100, false);
     $categoryId = id_value($_GET['category'] ?? null, false);
-    $supplyType = choice($_GET['supply_type'] ?? '', ['', ...MATERIAL_SUPPLY_TYPES]);
     $view = choice($_GET['view'] ?? '', ['', 'balances', 'costs']);
     $source = ' FROM v_material_availability a
         JOIN materials m ON m.id = a.material_id
@@ -35,16 +36,12 @@ function render_stock_balance_view(string $formAction): void
         $where .= ' AND m.category_id = ?';
         $bindings[] = $categoryId;
     }
-    if ($supplyType !== '') {
-        $where .= ' AND m.supply_type = ?';
-        $bindings[] = $supplyType;
-    }
-
     db()->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     [$balances, $totals] = atomic(static function () use ($source, $where, $bindings) {
-        $balances = rows("SELECT a.material_id, a.material_code, a.name, c.name AS category, m.supply_type, u.code AS unit,
-            a.available_qty, a.total_qty - a.available_qty AS other_qty, a.total_qty,
-            ROUND(price.unit_cost, 2) AS unit_cost, price.unit_cost AS recorded_cost, doc.document_no,
+        $balances = rows("SELECT a.material_id, a.material_code, a.name, c.name AS category, u.code AS unit,
+            a.total_qty AS quantity, ROUND(price.unit_cost, 2) AS unit_cost,
+            ROUND(a.total_qty * price.unit_cost, 2) AS total_cost,
+            price.unit_cost AS recorded_cost, doc.document_no,
             CASE WHEN doc.document_type = 'OPENING' THEN price.unit_cost ELSE price.original_unit_cost END AS original_cost,
             CASE WHEN doc.document_type = 'RECEIPT' AND price.original_unit_cost IS NULL
                  THEN ROUND(price.unit_cost * 1.12, 2) END AS estimated_cost"
@@ -58,8 +55,7 @@ function render_stock_balance_view(string $formAction): void
              LEFT JOIN stock_documents doc ON doc.id = price.document_id"
             . $where . ' ORDER BY a.name, a.material_code' . page_limit(), $bindings);
         $totals = rows('SELECT u.code AS unit, COUNT(*) AS material_count,
-            SUM(a.available_qty) AS available_qty, SUM(a.total_qty - a.available_qty) AS other_qty,
-            SUM(a.total_qty) AS total_qty'
+            SUM(a.total_qty) AS quantity'
             . $source . $where . ' GROUP BY u.id, u.code ORDER BY u.code', $bindings);
         return [$balances, $totals];
     });
@@ -71,14 +67,13 @@ function render_stock_balance_view(string $formAction): void
     field('q', 'Material code or name', $query, 'search');
     $categories = array_column(rows('SELECT id, name FROM categories ORDER BY name'), 'name', 'id');
     field('category', 'Category', $categoryId, 'select', $categories);
-    field('supply_type', 'Supply type', $supplyType, 'select', array_combine(MATERIAL_SUPPLY_TYPES, MATERIAL_SUPPLY_TYPES));
     echo '<div><button class="btn btn-primary">Search</button> ';
     if ($query !== null) {
         echo '<button type="button" class="btn btn-light" data-clear-material-search>Clear search</button>';
     }
     echo '</div></form>';
 
-    $quantityColumns = ['unit' => 'Unit', 'available_qty' => 'Good stock', 'other_qty' => 'Other conditions', 'total_qty' => 'On hand'];
+    $quantityColumns = ['unit' => 'Unit', 'quantity' => 'Quantity'];
     $materialCount = (int)array_sum(array_column($totals, 'material_count'));
     echo '<small data-material-count>Page ' . e(page_num()) . ' of ' . e(max(1, (int)ceil($materialCount / 25))) . ' · ' . e($materialCount) . ' records</small>';
     echo '<div data-material-results>';
@@ -91,7 +86,8 @@ function render_stock_balance_view(string $formAction): void
             'recorded_cost' => 'Recorded unit cost' . $currency, 'estimated_cost' => 'Estimated original' . $currency];
     } else {
         echo '<section class="balance-by-material"><h2>Material balances</h2>';
-        $columns = $materialColumns + ['category' => 'Category', 'supply_type' => 'Supply type'] + $quantityColumns + ['unit_cost' => 'Unit cost' . $currency];
+        $columns = $materialColumns + ['category' => 'Category', 'quantity' => 'Quantity', 'unit' => 'Unit',
+            'unit_cost' => 'Unit cost' . $currency, 'total_cost' => 'Total cost' . $currency];
     }
     table_html($columns, array_map('format_stock_balance_quantities', $balances),
         static fn ($record) => dialog_link('modules/materials/index.php?id=' . $record['material_id'], 'View material'));

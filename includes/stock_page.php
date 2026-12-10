@@ -190,8 +190,8 @@ if ($doc && !$editing) {
         if ($hasLegacyReceiptCost) {
             field('lines[0][unit_cost]', 'Previously recorded unit cost (used when original is blank)');
         }
-    } elseif (in_array($type, ['OPENING','ISSUE','RETURN'], true)) {
-        field('lines[0][unit_cost]', 'Unit cost (' . $currencyLabel . ')');
+    } elseif (in_array($type, ['OPENING','ISSUE','RETURN','DISPOSAL'], true)) {
+        field('lines[0][unit_cost]', 'Unit cost (' . $currencyLabel . ')', '', 'text', [], $type === 'DISPOSAL');
     }
     if ($type === 'ADJUSTMENT') {
         field('lines[0][direction]', 'Direction', '', 'select', ['IN' => 'Increase','OUT' => 'Decrease'], true);

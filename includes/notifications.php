@@ -26,8 +26,8 @@ function notify_stock(array $materials): void
     $ids = recipients('stock.receive');
     foreach ($materials as $material) {
         $a = row('SELECT name,available_qty,reorder_level FROM v_material_availability WHERE material_id=?', [$material]);
-        $out = bccomp($a['available_qty'], '0', 3) === 0;
-        $conditions = ['OUT_OF_STOCK' => $out,'LOW_STOCK' => !$out && bccomp($a['available_qty'], $a['reorder_level'], 3) <= 0,'DAMAGED' => (bool)scalar("SELECT id FROM inventory_stocks WHERE material_id=? AND stock_condition<>'GOOD' AND quantity>0 LIMIT 1", [$material])];
+        $out = bccomp($a['available_qty'], '0', 2) === 0;
+        $conditions = ['OUT_OF_STOCK' => $out,'LOW_STOCK' => !$out && bccomp($a['available_qty'], $a['reorder_level'], 2) <= 0,'DAMAGED' => (bool)scalar("SELECT id FROM inventory_stocks WHERE material_id=? AND stock_condition<>'GOOD' AND quantity>0 LIMIT 1", [$material])];
         foreach ($conditions as $type => $open) {
             if (!$open) {
                 run_sql("UPDATE notifications SET type=CONCAT(type,'_RESOLVED') WHERE material_id=? AND type=?", [$material,$type]);

@@ -245,7 +245,7 @@ function material_import_plan(array $input, string $mode): array
                     'is_active' => (int) choice((string) (($record['is_active'] ?? '') === '' ? '1' : $record['is_active']), ['0','1']),
                 ];
                 if (($record['supply_type'] ?? '') !== '') {
-                    ensure(in_array($record['supply_type'], MATERIAL_SUPPLY_TYPES, true), 'Choose Office Supply or Material Supplies for the supply type.');
+                    ensure(in_array($record['supply_type'], MATERIAL_SUPPLY_TYPES, true), 'Choose Office Supplies / Spareparts or Field Materials for the supply type.');
                     $data['supply_type'] = $record['supply_type'];
                 }
                 $changed = false;

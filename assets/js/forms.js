@@ -1,5 +1,6 @@
 (() => {
   const materialRequests = new WeakMap();
+  const reportFilterTimers = new WeakMap();
 
   function refreshMaterials(form, {delay = 0, page = null, trigger = null} = {}) {
     const previous = materialRequests.get(form);
@@ -61,9 +62,22 @@
     if (!event.isComposing && event.target.matches('[data-material-filters] input[name="q"]')) {
       refreshMaterials(event.target.form, {delay: 250});
     }
+    if (!event.isComposing && event.target.matches('[data-report-filters] input[name="q"]')) {
+      clearTimeout(reportFilterTimers.get(event.target.form));
+      const timer = setTimeout(() => event.target.form.requestSubmit(), 350);
+      reportFilterTimers.set(event.target.form, timer);
+    }
   });
   document.addEventListener('change', event => {
     if (event.target.matches('[data-material-filters] select')) refreshMaterials(event.target.form);
+    if (event.target.matches('[data-report-filters] select')) {
+      const form = event.target.form;
+      const month = form.elements.month?.value ?? '';
+      const year = form.elements.year?.value ?? '';
+      if ((month === '' && year === '') || (month !== '' && year !== '')) {
+        form.requestSubmit();
+      }
+    }
   });
   document.addEventListener('click', event => {
     const clear = event.target.closest('[data-clear-material-search]');
@@ -109,6 +123,7 @@
     const materialSelector = '[name$="[material_id]"]';
     const materialTemplate = template.querySelector(materialSelector);
     const requisitionWarehouse = form.hasAttribute('data-requisition-form') ? form.elements.warehouse_id : null;
+    const requisitionSupplyType = form.hasAttribute('data-requisition-form') ? form.elements.supply_type : null;
     const stockLocations = JSON.parse(materialTemplate.dataset.stockLocations || 'null');
     const requestLinesByMaterial = new Map();
     let requestWarehouse = '';
@@ -128,17 +143,25 @@
       if (!materialCount) return;
       const selected = materialChoices().filter(input => input.checked).length;
       const visible = form.querySelectorAll('[data-material-option]:not([hidden])').length;
+      const proceed = materialPickerPanel?.querySelector('[data-material-proceed]');
+      if (requisitionSupplyType) {
+        proceed.disabled = !requisitionSupplyType.value || selected === 0;
+      }
       materialCount.textContent = selected
         ? selected + ' material' + (selected === 1 ? '' : 's') + ' selected.'
+        : requisitionSupplyType && !requisitionSupplyType.value ? 'Select a supply type before choosing materials.'
         : visible ? 'Select one or more materials.' : requisitionWarehouse ? 'No materials with GOOD stock in the selected warehouse.' : 'No materials available.';
     }
 
     function filterMaterialChoices() {
-      if (!materialWizard || !requisitionWarehouse || !materialPickerPanel || materialPickerPanel.hidden) return;
-      const warehouse = requisitionWarehouse.value;
+      if (!materialWizard || !materialPickerPanel || materialPickerPanel.hidden) return;
+      const warehouse = requisitionWarehouse?.value || '';
+      const supplyType = requisitionSupplyType?.value || '';
       for (const input of materialChoices()) {
         const locations = JSON.parse(input.dataset.stockLocations || '[]');
-        const available = !warehouse || locations.some(([id]) => id === warehouse);
+        const available = (!requisitionSupplyType || !!supplyType)
+          && (!requisitionSupplyType || input.dataset.supplyType === supplyType)
+          && (!warehouse || locations.some(([id]) => id === warehouse));
         input.closest('[data-material-option]').hidden = !available;
         if (!available) input.checked = false;
       }
@@ -467,6 +490,10 @@
           }
           refreshStock(line);
         }
+        return;
+      }
+      if (event.target.matches('[name="supply_type"]')) {
+        filterMaterialChoices();
         return;
       }
       const line = event.target.closest('[data-line]');

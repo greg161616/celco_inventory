@@ -5,7 +5,7 @@ require_once APP_ROOT . '/includes/document_forms.php';
 require_once APP_ROOT . '/includes/paper_layout.php';
 
 $user = require_user();
-$type = choice($_GET['type'] ?? '', ['REQUISITION','RECEIPT','ISSUE','RETURN']);
+$type = choice($_GET['type'] ?? '', ['REQUISITION','RECEIPT','ISSUE','RETURN','DISPOSAL']);
 $template = choice($_GET['template'] ?? '', array_keys(document_templates($type)));
 $id = id_value($_GET['id'] ?? null);
 $format = choice($_GET['format'] ?? 'print', ['prepare','print','pdf']);
@@ -40,8 +40,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         foreach ($form['line_fields'] as $key => $label) {
             $input = $_POST['lines'][$lineId][$key] ?? '';
             if ($input === '') continue;
-            $v = decimal_value($input, $key === 'reference_cost' ? 4 : 3);
-            if ($key === 'delivered') ensure(bccomp($v,str_replace(',','',$form['rows'][$index]['accepted']),3) >= 0,'Delivery cannot be less than the accepted quantity.');
+            $v = decimal_value($input, 2);
+            if ($key === 'delivered') ensure(bccomp($v,str_replace(',','',$form['rows'][$index]['accepted']),2) >= 0,'Delivery cannot be less than the accepted quantity.');
             $values['lines'][$lineId][$key] = $v;
         }
     }

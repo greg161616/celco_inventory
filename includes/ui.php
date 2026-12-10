@@ -141,7 +141,7 @@ function print_button(): void
 function material_catalog(string $transactionType, bool $includeOutOfStock = false): array
 {
     $inStockOnly = $transactionType !== 'RECEIPT' && !$includeOutOfStock;
-    $select = "SELECT m.id,CONCAT(m.material_code,' · ',m.name) label,u.code unit";
+    $select = "SELECT m.id,CONCAT(m.material_code,' · ',m.name) label,u.code unit,m.supply_type";
     $from = ' FROM materials m JOIN units u ON u.id=m.unit_id';
     if ($inStockOnly) {
         $select .= ', s.warehouse_id, s.stock_condition';
@@ -173,7 +173,7 @@ function material_checklist(string $transactionType, array $selected = []): void
         $stock = array_key_exists($id, $locations)
             ? ' data-stock-locations="' . e(json_encode($locations[$id], JSON_THROW_ON_ERROR)) . '"'
             : '';
-        echo '<label class="material-choice-option" data-material-option><input type="checkbox" value="' . e($id) . '" data-material-choice data-unit="' . e($material['unit']) . '"' . $stock . $checked . '><span><strong>' . e($material['label']) . '</strong><small>' . e($material['unit']) . '</small></span></label>';
+        echo '<label class="material-choice-option" data-material-option><input type="checkbox" value="' . e($id) . '" data-material-choice data-unit="' . e($material['unit']) . '" data-supply-type="' . e($material['supply_type']) . '"' . $stock . $checked . '><span><strong>' . e($material['label']) . '</strong><small>' . e($material['unit']) . '</small></span></label>';
     }
     echo '</div>';
 }

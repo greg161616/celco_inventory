@@ -11,6 +11,15 @@ $warehouse = id_value($_GET['warehouse_id'] ?? null, false);
 $condition = choice($_GET['stock_condition'] ?? 'GOOD', CONDITIONS);
 $from = ($_GET['from'] ?? '') === '' ? null : date_value($_GET['from']);
 $to = ($_GET['to'] ?? '') === '' ? null : date_value($_GET['to']);
+$month = $_GET['month'] ?? '';
+$year = $_GET['year'] ?? '';
+if ($month !== '' || $year !== '') {
+    ensure($month !== '' && $year !== '', 'Choose both month and year.');
+    $month = choice($month, array_map('strval', range(1, 12)));
+    $year = choice($year, array_map('strval', range((int)date('Y') + 1, 2000)));
+    $from = date_value($year . '-' . str_pad($month, 2, '0', STR_PAD_LEFT) . '-01');
+    $to = (new DateTimeImmutable($from))->modify('last day of this month')->format('Y-m-d');
+}
 $format = choice($_GET['format'] ?? 'select', ['select', 'print', 'pdf']);
 
 if ($format !== 'select') {

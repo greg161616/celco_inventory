@@ -99,7 +99,7 @@ if ($draft) {
 echo '<form method="post" class="panel" enctype="multipart/form-data">' . csrf_field() . '<h2>Upload workbook</h2>
     <p>Preview the workbook to check its rows, then choose <strong>Import materials</strong> to save them to the catalog.</p>
     <p>Use one worksheet with up to 500 material rows and a file size below 2 MB. Enter category names and unit codes from the CELCO directories. For serial tracking and active status, enter 1 for yes or 0 for no. Blank codes receive generated codes at preview.</p>
-    <p>For Supply type, enter Office Supply or Material Supplies. A blank keeps the current label. For new items, codes starting with OFS- default to Office Supply and other codes default to Material Supplies.</p>';
+    <p>For Supply type, enter Office Supplies / Spareparts or Field Materials. A blank keeps the current label. For new items, codes starting with OFS- default to Office Supplies / Spareparts and other codes default to Field Materials.</p>';
 page_link('modules/materials/export.php?template=1', 'Download blank template');
 echo '<div class="form-grid"><label class="field"><span>Excel workbook</span><input class="form-control" type="file" name="workbook" accept=".xlsx" required></label>';
 field('mode', 'Matching material codes', 'create', 'select', ['create' => 'Reject existing codes','merge' => 'Update existing materials and add new ones'], true);

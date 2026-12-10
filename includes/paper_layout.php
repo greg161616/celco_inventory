@@ -40,9 +40,15 @@ function paper_html(array $form, bool $preview = false): string
         <?php for ($i = count($form['rows']); $i < ($form['min_rows'] ?? 0); $i++): ?><tr class="write-row">
             <?php foreach ($form['columns'] as $_): ?><td>&nbsp;</td><?php endforeach; ?>
         </tr><?php endfor; ?>
+        <?php if (array_key_exists('total', $form)): ?><tr class="total-row"><td colspan="<?= count($form['columns']) ?>" style="text-align:right"><strong>Total</strong> <?= e($form['total']) ?></td></tr><?php endif; ?>
+        <?php if (($form['manual_entries'] ?? 0) > 0): ?>
+            <tr class="write-row"><td colspan="<?= count($form['columns']) ?>"><strong>Accounting:</strong></td></tr>
+            <?php for ($i = 1; $i < $form['manual_entries']; $i++): ?><tr class="write-row">
+                <td colspan="<?= count($form['columns']) ?>">&nbsp;</td>
+            </tr><?php endfor; ?>
+        <?php endif; ?>
         </tbody></table>
         <?php if ($preview): ?></div><?php endif; ?>
-        <?php if (array_key_exists('total', $form)): ?><div class="document-total"><strong>Total</strong> <?= e($form['total']) ?></div><?php endif; ?>
         <?php paper_fields($form['footer_fields'] ?? []); ?>
         <?php if (!empty($form['note'])): ?><p class="document-note"><?= nl2br(e($form['note'])) ?></p><?php endif; ?>
         <?php if (!empty($form['signatures'])): ?><table class="signatures"><tr>

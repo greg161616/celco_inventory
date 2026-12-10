@@ -25,7 +25,7 @@ function id_value(mixed $v, bool $required = true): ?int
     ensure(is_scalar($v) && filter_var($v, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false, 'Choose a valid record.');
     return (int)$v;
 }
-function decimal_value(mixed $v, int $scale = 3, bool $positive = false): string
+function decimal_value(mixed $v, int $scale = 2, bool $positive = false): string
 {
     ensure(is_scalar($v), 'Enter a decimal number.');
     $v = trim((string)$v);

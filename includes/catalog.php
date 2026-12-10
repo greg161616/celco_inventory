@@ -1,7 +1,7 @@
 <?php
 
 declare(strict_types=1);
-const MATERIAL_SUPPLY_TYPES = ['Office Supply', 'Material Supplies'];
+const MATERIAL_SUPPLY_TYPES = ['Office Supplies / Spareparts', 'Field Materials'];
 
 // Field definitions are also the allowlist for identifiers used in generated SQL.
 function catalogs(): array

@@ -35,16 +35,22 @@ $enums = ['status' => ['Status',$statuses],'stock_condition' => ['Condition',['G
     'document_type' => ['Transaction type',['OPENING','RECEIPT','ISSUE','RETURN','TRANSFER','ADJUSTMENT','DISPOSAL','REVERSAL']]];
 foreach ($report['filters'] as $key => $expression) {
     if ($key === 'date') {
-        foreach (['from','to'] as $bound) {
-            if (($_GET[$bound] ?? '') !== '') {
-                $params[$bound] = date_value($_GET[$bound]);
-                $where[] = $expression . ($bound === 'from' ? ' >= ?' : ' < DATE_ADD(?, INTERVAL 1 DAY)');
-                $bindings[] = $params[$bound];
-                $captions[] = ($bound === 'from' ? 'From ' : 'Through ') . $params[$bound];
-            }
-        }
-        if (isset($params['from'], $params['to'])) {
-            ensure($params['to'] >= $params['from'], 'End date must be on or after the start date.');
+        $month = $_GET['month'] ?? '';
+        $year = $_GET['year'] ?? '';
+        ensure($month === '' || $year !== '', 'Choose both month and year.');
+        ensure($year === '' || $month !== '', 'Choose both month and year.');
+        if ($month !== '' && $year !== '') {
+            $month = choice($month, array_map('strval', range(1, 12)));
+            $year = choice($year, array_map('strval', range((int)date('Y') + 1, 2000)));
+            $params['month'] = $month;
+            $params['year'] = $year;
+            $start = date_value($year . '-' . str_pad($month, 2, '0', STR_PAD_LEFT) . '-01');
+            $end = (new DateTimeImmutable($start))->modify('first day of next month')->format('Y-m-d');
+            $where[] = $expression . ' >= ?';
+            $bindings[] = $start;
+            $where[] = $expression . ' < ?';
+            $bindings[] = $end;
+            $captions[] = (new DateTimeImmutable($start))->format('F Y');
         }
     } elseif ($key === 'q') {
         $query = string_value($_GET['q'] ?? '', 100, false);
@@ -158,14 +164,23 @@ foreach ($definitions as $key => $definition) {
         $choices[$key] = $definition['title'];
     }
 }
-field('report', 'Report', $slug, 'select', $choices, true);
-echo '<div><button class="btn btn-primary">Open report</button></div></form>';
+echo '<div class="d-flex flex-wrap gap-2" role="group" aria-label="Reports">';
+foreach ($choices as $key => $label) {
+    $class = $key === $slug ? 'btn btn-primary' : 'btn btn-outline-primary';
+    echo '<button type="submit" class="' . e($class) . '" name="report" value="' . e($key) . '">' . e($label) . '</button>';
+}
+echo '</div></form>';
 if ($report['filters']) {
-    echo '<form class="panel form-grid" method="get"><input type="hidden" name="report" value="' . e($slug) . '">';
+    echo '<form class="panel form-grid" method="get" data-report-filters><input type="hidden" name="report" value="' . e($slug) . '">';
     foreach ($report['filters'] as $key => $expression) {
         if ($key === 'date') {
-            field('from', 'Start date', $params['from'] ?? '', 'date');
-            field('to', 'End date', $params['to'] ?? '', 'date');
+            $months = array_combine(range(1, 12), [
+                'January','February','March','April','May','June',
+                'July','August','September','October','November','December',
+            ]);
+            $years = array_combine(range((int)date('Y') + 1, 2000), range((int)date('Y') + 1, 2000));
+            field('month', 'Month', $params['month'] ?? '', 'select', $months);
+            field('year', 'Year', $params['year'] ?? '', 'select', $years);
         } elseif ($key === 'q') {
             field('q', 'Find action, entity or user', $params['q'] ?? '');
         } elseif (isset($selectors[$key])) {
@@ -178,12 +193,12 @@ if ($report['filters']) {
             field($key, $label, $params[$key] ?? '', 'select', array_combine($values, $values));
         }
     }
-    echo '<div><button class="btn btn-primary">Apply filters</button> ';
+    echo '<div>';
     page_link($base . '?report=' . rawurlencode($slug), 'Clear filters');
     echo '</div></form>';
 }
 if ($slug === 'stock-card' && can('inventory.view')) {
-    $selection = array_intersect_key($params, array_flip(['warehouse_id','stock_condition','from','to']));
+    $selection = array_intersect_key($params, array_flip(['warehouse_id','stock_condition','month','year']));
     if (isset($params['material_id'])) $selection['id'] = $params['material_id'];
     dialog_link('modules/materials/bin-card.php?' . http_build_query($selection), 'Warehouse bin card');
 }

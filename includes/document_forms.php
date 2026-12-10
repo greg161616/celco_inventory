@@ -17,9 +17,10 @@ function document_templates(string $type): array
 {
     $keys = match ($type) {
         'REQUISITION' => ['mrs','office-request'],
-        'RECEIPT' => ['receiving','salvage'],
+        'RECEIPT' => ['receiving'],
         'ISSUE' => ['charge','office-issue'],
         'RETURN' => ['credit','salvage'],
+        'DISPOSAL' => ['salvage'],
         default => [],
     };
     $templates = [];
@@ -52,7 +53,7 @@ function document_paper_template(string $template): array
             $numberLabel = 'Receiving report No.';
             $lineFields = ['delivered'=>'Delivered quantity'];
             $footer = ['For','VATable sales','VAT amount'];
-            $supplement = ['Section','Purchase Order No.','Invoice No.','Delivery Receipt No.', ...$footer];
+            $supplement = ['Section','Purchase Order No.','Invoice No.','Delivery Receipt No.','For'];
             $signatures = ['Prepared by','Checked by','Audited by','Approved by'];
             break;
         case 'charge':
@@ -79,7 +80,7 @@ function document_paper_template(string $template): array
             $footer = ['Credit to','CWO No.','JO No.','MWO No.'];
             $supplement = ['From', ...$footer];
             if ($template === 'salvage') {
-                $columns = ['description'=>'Description','accepted'=>'Quantity','unit'=>'Unit of measure','price'=>'Unit price','amount'=>'Amount'];
+                $columns = ['description'=>'Description','accepted'=>'Quantity','unit'=>'Unit of measure','price'=>'Unit price','amount'=>'Total'];
                 $widths = ['description'=>45,'accepted'=>13,'unit'=>14,'price'=>14,'amount'=>14];
                 $signatures = ['Retrieved by','Received by','Checked by'];
                 $numberLabel = 'MST No.';
@@ -96,8 +97,28 @@ function document_paper_template(string $template): array
         'meta'=>array_fill_keys($meta,''), 'columns'=>$columns, 'widths'=>$widths, 'rows'=>[], 'total'=>'',
         'footer_fields'=>array_fill_keys($footer,''), 'signatures'=>array_fill_keys($signatures,''), 'note'=>$note,
         'min_rows'=>$template === 'receiving' ? 10 : 19, 'landscape'=>$template === 'receiving',
-        'supplement'=>$supplement, 'line_fields'=>$lineFields,
+        'supplement'=>$supplement, 'line_fields'=>$lineFields, 'manual_entries'=>5,
     ];
+}
+
+function document_default_template(string $type, int $id): ?string
+{
+    if ($type === 'REQUISITION') {
+        $supplyType = scalar('SELECT supply_type FROM requisitions WHERE id=?', [$id]);
+        return $supplyType === 'Office Supplies / Spareparts'
+            ? 'office-request'
+            : ($supplyType === 'Field Materials' ? 'mrs' : null);
+    } elseif ($type === 'ISSUE') {
+        $supplyTypes = array_column(rows('SELECT DISTINCT m.supply_type FROM stock_document_lines l JOIN materials m ON m.id=l.material_id WHERE l.document_id=?', [$id]), 'supply_type');
+        if (count($supplyTypes) === 1) {
+            return $supplyTypes[0] === 'Office Supplies / Spareparts'
+                ? 'office-issue'
+                : ($supplyTypes[0] === 'Field Materials' ? 'charge' : null);
+        }
+    } elseif ($type === 'DISPOSAL') {
+        return 'salvage';
+    }
+    return null;
 }
 
 function document_print_controls(string $type, int $id): void
@@ -107,9 +128,17 @@ function document_print_controls(string $type, int $id): void
         print_button();
         return;
     }
+    $defaultTemplate = document_default_template($type, $id);
+    if (count($templates) === 1) {
+        $defaultTemplate = array_key_first($templates);
+    }
     echo '<form class="panel form-grid no-print" method="get" action="' . e(app_url('modules/reports/document.php')) . '">';
     echo '<input type="hidden" name="id" value="' . $id . '"><input type="hidden" name="type" value="' . e($type) . '">';
-    field('template', 'CELCO paper form', array_key_first($templates), 'select', $templates, true);
+    if ($defaultTemplate !== null) {
+        echo '<input type="hidden" name="template" value="' . e($defaultTemplate) . '">';
+    } else {
+        field('template', 'CELCO paper form', array_key_first($templates), 'select', $templates, true);
+    }
     echo '<div><button class="btn btn-primary" name="format" value="print">Print preview</button> ';
     echo '<button class="btn btn-outline-primary" name="format" value="pdf">PDF</button></div></form>';
 }
@@ -256,6 +285,10 @@ function document_form(string $type, int $id, string $template, array $extras = 
         ];
     }
     $form['total'] = $fullyPriced ? $currency . ' ' . paper_number($grand,2) : '';
+    if ($template === 'receiving' && $fullyPriced) {
+        $form['footer_fields']['VATable sales'] = paper_number($grand, 2);
+        $form['footer_fields']['VAT amount'] = paper_number(bcdiv(bcmul($grand, '0.12', 4), '1', 2), 2);
+    }
     $certification = $form['note'];
     $form['note'] = 'Currency: ' . $currency;
     if ($type === 'REQUISITION' && !empty($extras['lines'])) $form['note'] .= '. Requisition prices are references supplied for this print copy.';

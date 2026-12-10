@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/inventory.php';
 require_once __DIR__ . '/notifications.php';
+require_once __DIR__ . '/catalog.php';
 function create_request(array $input, array $lines, int $actor, string $number): int
 {
     return atomic(function () use ($input, $lines, $actor, $number) {
@@ -16,6 +17,7 @@ function create_request(array $input, array $lines, int $actor, string $number):
             return (int)$existing['id'];
         }
         ensure(count($lines) > 0 && count($lines) <= 150, 'Add between one and 150 materials.');
+        $supplyType = choice($input['supply_type'] ?? null, MATERIAL_SUPPLY_TYPES);
         $department = active_ref('departments', $input['department_id'] ?? null);
         $assigned = $profile['department_id'];
         ensure($profile['code'] !== 'REQUESTER' || $assigned, 'Assign the requester to an employee and department first.');
@@ -25,18 +27,20 @@ function create_request(array $input, array $lines, int $actor, string $number):
             $dep = scalar('SELECT department_id FROM projects WHERE id=?', [$project]);
             ensure(!$dep || $dep == $department, 'Project belongs to a different department.');
         }
-        $id = insert_record('requisitions', ['request_no' => $number,'requested_by' => $requester,'department_id' => $department,'project_id' => $project,'warehouse_id' => active_ref('warehouses', $input['warehouse_id'] ?? null),'purpose' => string_value($input['purpose'] ?? '', 6000)]);
+        $id = insert_record('requisitions', ['request_no' => $number,'requested_by' => $requester,'department_id' => $department,'project_id' => $project,'warehouse_id' => active_ref('warehouses', $input['warehouse_id'] ?? null),'supply_type' => $supplyType,'purpose' => string_value($input['purpose'] ?? '', 6000)]);
         foreach ($lines as $line) {
             $m = active_ref('materials', $line['material_id'] ?? null);
-            $q = decimal_value($line['quantity'] ?? null, 3, true);
-            $unitCode = scalar('SELECT u.code FROM materials m JOIN units u ON u.id=m.unit_id WHERE m.id=?', [$m]);
+            $q = decimal_value($line['quantity'] ?? null, 2, true);
+            $material = row('SELECT m.supply_type,u.code unit FROM materials m JOIN units u ON u.id=m.unit_id WHERE m.id=?', [$m]);
+            ensure($material['supply_type'] === $supplyType, 'Every material must match the selected supply type.');
+            $unitCode = $material['unit'];
             $installationName = '';
             if (strcasecmp((string)$unitCode, 'M') === 0) {
                 $installationName = string_value($line['installation_name'] ?? '', 255, false);
                 ensure($installationName !== null && $installationName !== '', 'Enter the installee or installation name for the material measured in meters.');
             }
             if (scalar('SELECT is_serialized FROM materials WHERE id=? FOR UPDATE', [$m])) {
-                ensure(bcmod($q, '1', 3) === '0.000', 'Serialized material requires a whole quantity.');
+                ensure(bcmod($q, '1', 2) === '0.00', 'Serialized material requires a whole quantity.');
             }
             insert_record('requisition_items', ['requisition_id' => $id,'material_id' => $m,'requested_qty' => $q,'remarks' => string_value($line['remarks'] ?? '', 255, false),'installation_name' => $installationName]);
         }
@@ -110,9 +114,9 @@ function request_transition(int $id, string $action, int $actor, array $input): 
                     $some = false;
                     foreach (rows('SELECT i.id,i.requested_qty,m.is_serialized FROM requisition_items i JOIN materials m ON m.id=i.material_id WHERE i.requisition_id=? FOR UPDATE', [$id]) as $i) {
                         $q = decimal_value($input['approved'][$i['id']] ?? null);
-                        ensure(bccomp($q, $i['requested_qty'], 3) <= 0, 'Approval exceeds the requested quantity.');
-                        ensure(!$i['is_serialized'] || bcmod($q, '1', 3) === '0.000', 'Serialized approval must be a whole quantity.');
-                        $some = $some || bccomp($q, '0', 3) > 0;
+                        ensure(bccomp($q, $i['requested_qty'], 2) <= 0, 'Approval exceeds the requested quantity.');
+                        ensure(!$i['is_serialized'] || bcmod($q, '1', 2) === '0.00', 'Serialized approval must be a whole quantity.');
+                        $some = $some || bccomp($q, '0', 2) > 0;
                         run_sql('UPDATE requisition_items SET approved_qty=? WHERE id=?', [$q,$i['id']]);
                     }ensure($some, 'Approve at least one material or reject the request.');
                     $issueDraft = create_approved_request_issue_draft($r, $actor, $input);

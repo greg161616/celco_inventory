@@ -30,12 +30,12 @@ function serial_names(mixed $value): array
 function vat_exclusive_unit_cost(string $gross): string
 {
     $net = bcdiv(bcmul($gross, '100', 8), '112', 6);
-    return bcadd(bcadd($net, '0.00005', 6), '0', 4);
+    return bcadd(bcadd($net, '0.005', 6), '0', 2);
 }
 function document_line(string $type, array $line, array $previous = []): array
 {
     $material = active_ref('materials', $line['material_id'] ?? null, true, $previous['material_id'] ?? null);
-    $qty = decimal_value($line['quantity'] ?? null, 3, true);
+    $qty = decimal_value($line['quantity'] ?? null, 2, true);
     $from = in_array($type, ['ISSUE','TRANSFER','DISPOSAL'], true) || ($type === 'ADJUSTMENT' && ($line['direction'] ?? '') === 'OUT');
     $to = in_array($type, ['OPENING','RECEIPT','RETURN','TRANSFER'], true) || ($type === 'ADJUSTMENT' && ($line['direction'] ?? '') === 'IN');
     ensure($from || $to, 'Choose an adjustment direction.');
@@ -46,7 +46,7 @@ function document_line(string $type, array $line, array $previous = []): array
     ensure($type !== 'ISSUE' || $sc === 'GOOD', 'Only good stock can be issued.');
     ensure($type !== 'DISPOSAL' || $sc !== 'GOOD', 'Inspect and reclassify good stock before disposal.');
     ensure(!$src || !$dst || $src !== $dst || $sc !== $dc, 'Choose different stock locations or conditions.');
-    $cost = ($line['unit_cost'] ?? '') !== '' ? decimal_value($line['unit_cost'], 4) : null;
+    $cost = ($line['unit_cost'] ?? '') !== '' ? decimal_value($line['unit_cost'], 2) : null;
     $request = $type === 'ISSUE' ? id_value($line['requisition_item_id'] ?? null, false) : null;
     $original = $type === 'RETURN' ? id_value($line['return_of_line_id'] ?? null) : null;
     return ['material_id' => $material,'quantity' => $qty,'unit_cost' => $cost,'from_warehouse_id' => $src,'from_condition' => $sc,'to_warehouse_id' => $dst,'to_condition' => $dc,'requisition_item_id' => $request,'return_of_line_id' => $original,'remarks' => string_value($line['remarks'] ?? null, 255, false)];
@@ -169,7 +169,7 @@ function save_document(string $type, array $header, array $lines, int $actor, st
                 $gross = $input['original_unit_cost'] ?? ($editId ? null : $line['unit_cost']);
                 $line['original_unit_cost'] = null;
                 if ($gross !== null && $gross !== '') {
-                    $line['original_unit_cost'] = decimal_value($gross, 4);
+                    $line['original_unit_cost'] = decimal_value($gross, 2);
                     $line['unit_cost'] = vat_exclusive_unit_cost($line['original_unit_cost']);
                 }
             }
@@ -193,7 +193,7 @@ function save_document(string $type, array $header, array $lines, int $actor, st
             $serialized = scalar('SELECT is_serialized FROM materials WHERE id=? FOR UPDATE', [$line['material_id']]);
             $names = serial_names($input['serials'] ?? '');
             $serialsMatch = $serialized
-                ? (!$editPosted && $type === 'ISSUE' && $allowIncompleteIssueSerials) || bccomp($line['quantity'], (string)count($names), 3) === 0
+                ? (!$editPosted && $type === 'ISSUE' && $allowIncompleteIssueSerials) || bccomp($line['quantity'], (string)count($names), 2) === 0
                 : !$names;
             ensure($serialsMatch, 'Serial count must match the whole-number quantity for tracked material.');
             foreach ($names as $name) {
@@ -226,7 +226,7 @@ function stock_snapshot(int $stockId): array
 }
 function inventory_balance(int $material, int $warehouse, string $condition = 'GOOD'): string
 {
-    return (string)(scalar('SELECT quantity FROM inventory_stocks WHERE material_id=? AND warehouse_id=? AND stock_condition=?', [$material,$warehouse,$condition]) ?: '0.000');
+    return (string)(scalar('SELECT quantity FROM inventory_stocks WHERE material_id=? AND warehouse_id=? AND stock_condition=?', [$material,$warehouse,$condition]) ?: '0.00');
 }
 function stock_locations(array $lines): array
 {
@@ -252,7 +252,7 @@ function lock_stocks(array $lines): array
     foreach (stock_locations($lines) as $key => $tuple) {
         run_sql('INSERT INTO inventory_stocks(material_id,warehouse_id,stock_condition) VALUES(?,?,?) ON DUPLICATE KEY UPDATE id=id', $tuple);
         $id = (int)scalar('SELECT id FROM inventory_stocks WHERE material_id=? AND warehouse_id=? AND stock_condition=? FOR UPDATE', $tuple);
-        ensure(bccomp(stock_snapshot($id)['variance'], '0', 3) === 0, 'Stock and ledger differ. Reconcile before posting.');
+        ensure(bccomp(stock_snapshot($id)['variance'], '0', 2) === 0, 'Stock and ledger differ. Reconcile before posting.');
         $ids[$key] = $id;
     }return $ids;
 }
@@ -260,8 +260,8 @@ function move_stock(int $line, int $stock, string $direction, string $qty): void
 {
     $delta = $direction === 'OUT' ? '-' . $qty : $qty;
     $balance = (string)scalar('SELECT quantity FROM inventory_stocks WHERE id=? FOR UPDATE', [$stock]);
-    $after = bcadd($balance, $delta, 3);
-    ensure(bccomp($after, '0', 3) >= 0, 'Insufficient stock in the selected warehouse and condition.');
+    $after = bcadd($balance, $delta, 2);
+    ensure(bccomp($after, '0', 2) >= 0, 'Insufficient stock in the selected warehouse and condition.');
     run_sql('UPDATE inventory_stocks SET quantity=? WHERE id=?', [$after,$stock]);
     insert_record('stock_movements', ['document_line_id' => $line,'stock_id' => $stock,'direction' => $direction,'quantity_delta' => $delta,'balance_after' => $after]);
 }
@@ -283,7 +283,7 @@ function move_serials(array $line, string $type, ?string $originalType = null): 
 {
     $serials = rows('SELECT s.id,s.state,s.warehouse_id,s.stock_condition,s.material_id FROM stock_document_line_serials x JOIN material_serials s ON s.id=x.serial_id WHERE x.document_line_id=? ORDER BY s.id FOR UPDATE', [$line['id']]);
     $tracked = scalar('SELECT is_serialized FROM materials WHERE id=?', [$line['material_id']]);
-    ensure($tracked ? bccomp((string)count($serials), $line['quantity'], 3) === 0 : !$serials, 'Quantity and serial assignments differ.');
+    ensure($tracked ? bccomp((string)count($serials), $line['quantity'], 2) === 0 : !$serials, 'Quantity and serial assignments differ.');
     [[$expect,$warehouse,$condition],[$state,$destination,$newCondition]] = serial_transition($line, $type, $originalType);
     foreach ($serials as $s) {
         ensure($s['material_id'] == $line['material_id'] && $s['state'] === $expect && $s['warehouse_id'] == $warehouse && $s['stock_condition'] === $condition, 'Serial number is unavailable at the expected location.');
@@ -309,7 +309,7 @@ function validate_original_issue(array $line, array $doc): void
             'Choose an issue that was posted before this return.');
     }
     $returned = scalar("SELECT COALESCE(SUM(l.quantity),0) FROM stock_document_lines l JOIN stock_documents d ON d.id=l.document_id LEFT JOIN stock_documents r ON r.reverses_document_id=d.id AND r.status='POSTED' WHERE l.return_of_line_id=? AND (d.status='POSTED' OR d.id=?) AND r.id IS NULL", [$line['return_of_line_id'],$doc['id']]);
-    ensure(bccomp($returned, $source['quantity'], 3) <= 0, 'Cumulative returns exceed the original issue.');
+    ensure(bccomp($returned, $source['quantity'], 2) <= 0, 'Cumulative returns exceed the original issue.');
 }
 function validate_issuance(array $line, array $doc): int
 {
@@ -320,13 +320,13 @@ function validate_issuance(array $line, array $doc): int
     $remaining = scalar('SELECT remaining_qty FROM v_requisition_fulfillment WHERE requisition_item_id=?', [$line['requisition_item_id']]);
     // The fulfillment view already includes the corrected quantity of a posted issue.
     $total = $posted ? '0' : scalar('SELECT SUM(quantity) FROM stock_document_lines WHERE document_id=? AND requisition_item_id=?', [$doc['id'],$line['requisition_item_id']]);
-    ensure($remaining !== null && bccomp($total, $remaining, 3) <= 0, 'Issue exceeds remaining approved quantity.');
+    ensure($remaining !== null && bccomp($total, $remaining, 2) <= 0, 'Issue exceeds remaining approved quantity.');
     return (int)$item['id'];
 }
 function refresh_fulfillment(int $request): void
 {
     $s = row('SELECT SUM(remaining_qty) remaining,SUM(issued_qty) issued FROM v_requisition_fulfillment WHERE requisition_id=?', [$request]);
-    $status = bccomp($s['remaining'], '0', 3) === 0 ? 'ISSUED' : (bccomp($s['issued'], '0', 3) > 0 ? 'PARTIALLY_ISSUED' : 'APPROVED');
+    $status = bccomp($s['remaining'], '0', 2) === 0 ? 'ISSUED' : (bccomp($s['issued'], '0', 2) > 0 ? 'PARTIALLY_ISSUED' : 'APPROVED');
     run_sql('UPDATE requisitions SET status=? WHERE id=?', [$status,$request]);
 }
 function validate_posting_shape(string $type, array $line): void

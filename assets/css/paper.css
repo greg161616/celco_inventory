@@ -13,7 +13,7 @@ body { margin: 0; color: #161616; font: 9pt/1.32 "DejaVu Sans", Arial, sans-seri
 .paper-fields td { width: 50%; } .paper-fields b { margin-right: 4pt; }
 .ruled { margin: 4pt 0 0; } .ruled th { background: #f0f0ed; text-align: left; vertical-align: middle; font-size: 8pt; }
 .ruled thead { display: table-header-group; } .ruled tr, .signatures, .document-total { page-break-inside: avoid; }
-.ruled .write-row td { font-size: 8pt; height: 8pt; padding: 1.5pt 4pt; }
+.ruled .total-row td { font-weight: 700; border-top: 1.2pt solid #202020; border-bottom: 1.2pt solid #202020; }
 .document-total { border: .65pt solid #202020; border-top: 0; text-align: right; padding: 4pt; min-height: 12pt; }
 .document-total strong { text-transform: uppercase; margin-right: 18pt; }
 .document-note { font-size: 8pt; margin: 7pt 0; }

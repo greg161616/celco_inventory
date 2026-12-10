@@ -28,7 +28,7 @@ layout_start('Material requisitions', 'requisitions');
 if ($r) {
     page_link($base, 'All requests');
     document_print_controls('REQUISITION', $id);
-    echo '<section class="panel"><h2>' . e($r['request_no']) . '</h2><p>' . e(implode(' · ', array_filter([$r['status'],$r['department'],$r['requester'],$r['warehouse'],$r['project']]))) . '</p><p>' . e($r['purpose']) . '</p></section>';
+    echo '<section class="panel"><h2>' . e($r['request_no']) . '</h2><p>' . e(implode(' · ', array_filter([$r['status'],$r['department'],$r['requester'],$r['warehouse'],$r['project'],$r['supply_type']]))) . '</p><p>' . e($r['purpose']) . '</p></section>';
     $lines = request_lines($id);
     $issueDraft = row("SELECT d.id,d.document_no FROM stock_documents d JOIN stock_document_lines l ON l.document_id=d.id JOIN requisition_items i ON i.id=l.requisition_item_id WHERE i.requisition_id=? AND d.document_type='ISSUE' AND d.status='DRAFT' GROUP BY d.id,d.document_no ORDER BY d.id DESC LIMIT 1", [$id]);
     $columns = ['material' => 'Material', 'unit' => 'Unit'];
@@ -82,6 +82,7 @@ if ($r) {
     }
     field('department_id', 'Department', $user['department_id'], 'select', options_for('departments'), true);
     field('warehouse_id', 'Warehouse', setting('default_warehouse'), 'select', options_for('warehouses'), true);
+    field('supply_type', 'Supply type', '', 'select', array_combine(MATERIAL_SUPPLY_TYPES, MATERIAL_SUPPLY_TYPES), true);
     field('project_id', 'Project', '', 'select', options_for('projects'));
     field('purpose', 'Purpose', '', 'textarea', [], true);
     echo '</div><section data-material-picker><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';

@@ -46,8 +46,8 @@ function record_count_items(int $id, int $actor, array $values): void
             ensure((bool)$line, 'Invalid count line.');
             $qty = decimal_value($input['quantity']);
             $names = serial_names($input['serials'] ?? '');
-            ensure($line['is_serialized'] ? bccomp($qty, (string)count($names), 3) === 0 : !$names, 'Enter every observed serial for the counted quantity.');
-            $needsRemark = bccomp($qty, $line['system_qty'], 3) !== 0;
+            ensure($line['is_serialized'] ? bccomp($qty, (string)count($names), 2) === 0 : !$names, 'Enter every observed serial for the counted quantity.');
+            $needsRemark = bccomp($qty, $line['system_qty'], 2) !== 0;
             if ($line['is_serialized']) {
                 $expected = rows("SELECT s.serial_number FROM material_serials s JOIN stock_counts c ON c.warehouse_id=s.warehouse_id JOIN stock_count_items i ON i.stock_count_id=c.id AND i.material_id=s.material_id AND i.stock_condition=s.stock_condition WHERE i.id=? AND s.state='IN_STOCK'", [$item]);
                 $needsRemark = $needsRemark || (bool)array_diff(array_map('mb_strtolower', array_column($expected, 'serial_number')), array_map('mb_strtolower', $names));
@@ -100,20 +100,20 @@ function count_transition(int $id, string $action, int $actor): void
         $items = rows('SELECT i.*,m.is_serialized FROM stock_count_items i JOIN materials m ON m.id=i.material_id WHERE stock_count_id=? ORDER BY i.material_id,i.id', [$id]);
         foreach ($items as $i) {
             $system = inventory_balance((int)$i['material_id'], $warehouse, $i['stock_condition']);
-            ensure(bccomp($system, $i['system_qty'], 3) === 0, 'Balance changed since snapshot. Recount the warehouse.');
+            ensure(bccomp($system, $i['system_qty'], 2) === 0, 'Balance changed since snapshot. Recount the warehouse.');
             $changes = [];
             if ($i['is_serialized']) {
                 $stock = array_column(rows("SELECT id,serial_number FROM material_serials WHERE material_id=? AND warehouse_id=? AND stock_condition=? AND state='IN_STOCK'", [$i['material_id'],$warehouse,$i['stock_condition']]), 'serial_number', 'id');
                 $seen = array_column(rows('SELECT s.id,s.serial_number FROM material_serials s JOIN stock_count_item_serials x ON x.serial_id=s.id WHERE x.stock_count_item_id=?', [$i['id']]), 'serial_number', 'id');
-                ensure(bccomp((string)count($stock), $system, 3) === 0, 'Recorded serials differ from the stock balance. Investigate before adjustment.');
+                ensure(bccomp((string)count($stock), $system, 2) === 0, 'Recorded serials differ from the stock balance. Investigate before adjustment.');
                 foreach (['OUT' => array_diff_key($stock, $seen),'IN' => array_diff_key($seen, $stock)] as $dir => $names) {
                     if ($names) {
                         $changes[$dir] = [(string)count($names),array_values($names)];
                     }
                 }
             } else {
-                $diff = bcsub($i['counted_qty'], $system, 3);
-                if (bccomp($diff, '0', 3) !== 0) {
+                $diff = bcsub($i['counted_qty'], $system, 2);
+                if (bccomp($diff, '0', 2) !== 0) {
                     $changes[str_starts_with($diff, '-') ? 'OUT' : 'IN'] = [ltrim($diff, '-'),[]];
                 }
             }

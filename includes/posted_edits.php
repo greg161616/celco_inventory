@@ -13,12 +13,12 @@ function serials_by_document_line(array $assignments): array
 
 function recalculate_stock_ledger(int $stockId): void
 {
-    $balance = '0.000';
+    $balance = '0.00';
     $movements = rows('SELECT id,quantity_delta,balance_after FROM stock_movements WHERE stock_id=?
         ORDER BY COALESCE(posting_order,id),id FOR UPDATE', [$stockId]);
     foreach ($movements as $movement) {
-        $balance = bcadd($balance, $movement['quantity_delta'], 3);
-        ensure(bccomp($balance, '0', 3) >= 0, 'This edit would leave insufficient stock for a posted movement.');
+        $balance = bcadd($balance, $movement['quantity_delta'], 2);
+        ensure(bccomp($balance, '0', 2) >= 0, 'This edit would leave insufficient stock for a posted movement.');
         if ($balance !== $movement['balance_after']) {
             run_sql('UPDATE stock_movements SET balance_after=? WHERE id=?', [$balance,$movement['id']]);
         }
@@ -85,7 +85,7 @@ function finish_posted_edit(int $id, int $actor, array $before, array $removed):
                     if (!$previous[$lineId][$side . '_warehouse_id']) continue;
                     $old = $oldMoves[$lineId][$direction] ?? null;
                     ensure($old && $old['stock_id'] == $stockIds[stock_key($previous[$lineId], $side)]
-                        && bccomp(ltrim($old['quantity_delta'], '-'), $previous[$lineId]['quantity'], 3) === 0,
+                        && bccomp(ltrim($old['quantity_delta'], '-'), $previous[$lineId]['quantity'], 2) === 0,
                         'The original line and its stock movements differ. Reconcile the document first.');
                 }
             }
