@@ -36,6 +36,11 @@ function document_paper_template(string $template): array
     $lineFields = [];
     $numberLabel = 'No.';
     $note = '';
+    $meta = [];
+    $columns = [];
+    $widths = [];
+    $signatures = [];
+    $supplement = [];
     switch ($template) {
         case 'mrs':
         case 'office-request':

@@ -93,6 +93,7 @@ function save_document(string $type, array $header, array $lines, int $actor, st
     return atomic(function () use ($type, $header, $lines, $actor, $number, $countAdjustment, $editId, $allowIncompleteIssueSerials, $editPosted) {
         ensure(!$editPosted || $editId !== null, 'Select a posted transaction to edit.');
         $requiredRequestItems = [];
+        $before = null;
         if ($existing = row('SELECT id,created_by,document_type,status FROM stock_documents WHERE document_no=? FOR UPDATE', [$number])) {
             if (!$editId) {
                 ensure($existing['created_by'] == $actor && $existing['document_type'] === $type, 'Document number already used.');
@@ -109,7 +110,7 @@ function save_document(string $type, array $header, array $lines, int $actor, st
                 }
             }
         }
-        ensure(!$editId || isset($before), 'Transaction not found.');
+        ensure(!$editId || is_array($before), 'Transaction not found.');
         ensure(count($lines) > 0 && (count($lines) <= 150 || ($countAdjustment && $type === 'ADJUSTMENT') || ($editPosted && count($lines) <= count($before[1]))), 'Add between one and 150 material lines.');
         $original = $editPosted ? $before[0] : [];
         $header += $original;
