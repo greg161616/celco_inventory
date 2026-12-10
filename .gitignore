@@ -9,3 +9,4 @@
 /storage/workbooks/
 !/storage/**/.htaccess
 /tests/
+/database/*.sql

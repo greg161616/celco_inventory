@@ -89,7 +89,7 @@ if ($r) {
     echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details hidden><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Requested material</legend><div class="form-grid">';
     material_picker('lines[0][material_id]', 'REQUISITION');
     field('lines[0][quantity]', 'Requested quantity', '', 'text', [], true);
-    echo '<label class="field" data-installation-field hidden><span>Installee / installation name *</span><input class="form-control" type="text" name="lines[0][installation_name]" maxlength="255"></label>';
+    echo '<label class="field" data-installation-field hidden><span>Installee / installation name</span><input class="form-control" type="text" name="lines[0][installation_name]" maxlength="255"></label>';
     field('lines[0][remarks]', 'Remarks');
     echo '</div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div></section><div data-material-save hidden>';
     button_action('create', 'Submit for approval');

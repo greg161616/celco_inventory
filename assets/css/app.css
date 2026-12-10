@@ -177,6 +177,8 @@
 .panel h2:first-child, .panel h3:first-child { margin-top: 0; }
 .panel > :last-child { margin-bottom: 0; }
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); align-items: end; gap: .95rem 1rem; }
+.receipt-details-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.receipt-details-grid > .field:has(textarea[name="remarks"]) { grid-column: 1 / -1; }
 .material-sheet-head { display:flex;align-items:center;gap:.85rem;padding-bottom:1rem; }
 .material-sheet-head img { width:42px;height:42px;object-fit:contain; }
 .material-sheet-head small { color:var(--text-secondary); }
@@ -201,6 +203,7 @@
 [data-material-extra-line] [data-remove-line] { display:inline-block; }
 .stock-availability:not(:empty) { margin-top: .35rem; font-size: .84rem; color: #384f64; }
 .field > span { color: #384f64; font-weight: 620; }
+.field:has(> :required) > span:first-child::after { content: " *" / ""; color: var(--danger); }
 .panel > .field { max-width: 40rem; margin-bottom: 1rem; }
 .form-control, .form-select { min-height: 40px; font-size: .88rem; border-color: #bfccd9; border-radius: 6px; color: var(--text-primary); }
 .form-control:focus, .form-select:focus { border-color: var(--primary); box-shadow: 0 0 0 .18rem #0057b822; }

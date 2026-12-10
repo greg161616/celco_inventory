@@ -193,6 +193,8 @@ function document_form(string $type, int $id, string $template, array $extras = 
             case 'receiving':
                 $form['meta']['Supplier'] = $doc['supplier'];
                 $form['meta']['Address'] = $doc['supplier_address'];
+                $form['meta']['Purchase Order No.'] = $doc['po_number'] ?? '';
+                $form['meta']['Invoice No.'] = $doc['sales_invoice_number'] ?? '';
                 $form['signatures']['Prepared by'] = $doc['creator'];
                 $form['signatures']['Approved by'] = $doc['approver'];
                 break;
@@ -260,7 +262,7 @@ function document_form(string $type, int $id, string $template, array $extras = 
     if (!$fullyPriced) $form['note'] .= '. Unpriced lines leave the document total blank.';
     if ($certification !== '') $form['note'] .= "\n" . $certification;
     foreach ($form['supplement'] as $label) {
-        $value = $extras['fields'][$label] ?? '';
+        $value = $extras['fields'][$label] ?? $form['meta'][$label] ?? '';
         if (array_key_exists($label,$form['meta'])) $form['meta'][$label] = $value;
         else $form['footer_fields'][$label] = $value;
     }

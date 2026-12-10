@@ -84,7 +84,11 @@ if ($doc && !$editing) {
     document_print_controls($type, $id);
     echo '<article class="panel"><h2>' . e($doc['document_no']) . '</h2><p>' . e($doc['status']) . ' · ' . e($doc['document_date']) . ' · Created by ' . e($doc['creator']) . '</p><p>' . nl2br(e($doc['remarks'])) . '</p>';
     $context = row('SELECT s.name Supplier,dep.name Department,e.full_name Employee,p.name Project FROM stock_documents d LEFT JOIN suppliers s ON s.id=d.supplier_id LEFT JOIN departments dep ON dep.id=d.department_id LEFT JOIN employees e ON e.id=d.recipient_employee_id LEFT JOIN projects p ON p.id=d.project_id WHERE d.id=?', [$id]);
-    foreach (array_filter($context + ['Reference' => $doc['external_reference'],'Posted by' => $doc['poster'],'Posted at' => $doc['posted_at']]) as $k => $v) {
+    if ($type === 'RECEIPT') {
+        $context += ['PO number' => $doc['po_number'], 'Sales invoice number' => $doc['sales_invoice_number']];
+    }
+    $context += ['Reference' => $doc['external_reference'],'Posted by' => $doc['poster'],'Posted at' => $doc['posted_at']];
+    foreach (array_filter($context, static fn ($value) => $value !== null && $value !== '') as $k => $v) {
         echo '<p><b>' . e($k) . '</b> ' . e($v) . '</p>';
     }
     $lines = rows("SELECT l.id,m.material_code,m.name,l.quantity,u.code unit,l.unit_cost,CONCAT(w1.name,' / ',l.from_condition) source,CONCAT(w2.name,' / ',l.to_condition) destination,l.requisition_item_id,l.return_of_line_id,l.remarks,(SELECT GROUP_CONCAT(s.serial_number ORDER BY s.serial_number SEPARATOR ', ') FROM stock_document_line_serials x JOIN material_serials s ON s.id=x.serial_id WHERE x.document_line_id=l.id) serials FROM stock_document_lines l JOIN materials m ON m.id=l.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN warehouses w1 ON w1.id=l.from_warehouse_id LEFT JOIN warehouses w2 ON w2.id=l.to_warehouse_id WHERE l.document_id=?", [$id]);
@@ -152,10 +156,13 @@ if ($doc && !$editing) {
     }
     $requestLinkedDraft = $editing && $type === 'ISSUE' && $prefill
         && count(array_filter($prefill, static fn($line) => $line['requisition_item_id'] !== null)) === count($prefill);
-    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-material-wizard' . ($requestLinkedDraft ? ' data-request-linked' : '') . ' data-request-id="' . e($type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e(draft_version($id)) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2><div class="form-grid">';
+    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-material-wizard' . ($requestLinkedDraft ? ' data-request-linked' : '') . ' data-request-id="' . e($type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e(draft_version($id)) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2>';
+    echo '<div class="form-grid' . ($type === 'RECEIPT' ? ' receipt-details-grid' : '') . '">';
     field('document_date', 'Document date', $doc['document_date'] ?? date('Y-m-d'), 'date', [], true);
-    field('external_reference', 'Delivery, PO or work reference', $doc['external_reference'] ?? '');
+    field('external_reference', $type === 'RECEIPT' ? 'Delivery or other reference' : 'Delivery, PO or work reference', $doc['external_reference'] ?? '');
     if ($type === 'RECEIPT') {
+        field('po_number', 'PO number', $doc['po_number'] ?? '');
+        field('sales_invoice_number', 'Sales invoice number', $doc['sales_invoice_number'] ?? '');
         field('supplier_id', 'Supplier', $doc['supplier_id'] ?? $recentReceipt['supplier_id'] ?? '', 'select', options_for('suppliers'));
         field('warehouse_id', 'Receiving warehouse', $receivingWarehouse, 'select', $wh, true);
     }
@@ -227,9 +234,14 @@ if ($doc && !$editing) {
     echo '<form class="panel" method="get"><input type="hidden" name="type" value="' . e($type) . '">';
     field('q', 'Find document or reference', $_GET['q'] ?? '');
     echo '<button class="btn btn-light">Search</button></form>';
-    $q = '%' . string_value($_GET['q'] ?? '',100,false) . '%';
-    $args = [$type,$q,$q];
-    $where = ' WHERE document_type=? AND (document_no LIKE ? OR external_reference LIKE ?)';
+    $q = '%' . string_value($_GET['q'] ?? '', $type === 'RECEIPT' ? 120 : 100, false) . '%';
+    $searchFields = ['document_no', 'external_reference'];
+    if ($type === 'RECEIPT') {
+        $searchFields[] = 'po_number';
+        $searchFields[] = 'sales_invoice_number';
+    }
+    $args = [$type, ...array_fill(0, count($searchFields), $q)];
+    $where = ' WHERE document_type=? AND (' . implode(' LIKE ? OR ', $searchFields) . ' LIKE ?)';
     table_html(
         ['document_no' => 'Document','document_date' => 'Date','status' => 'Status','external_reference' => 'Reference'],
         rows("SELECT id,created_by,document_type,document_no,document_date,status,external_reference FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),

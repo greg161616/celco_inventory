@@ -107,6 +107,13 @@ function save_document(string $type, array $header, array $lines, int $actor, st
             ensure(!$dep || $dep == $department, 'Project belongs to another department.');
         }
         $data = ['document_no' => string_value($number, 50),'document_type' => $type,'document_date' => date_value($header['document_date'] ?? ''),'created_by' => $actor,'supplier_id' => active_ref('suppliers', $header['supplier_id'] ?? null, false),'recipient_employee_id' => $employee,'department_id' => $department,'project_id' => $project,'external_reference' => string_value($header['external_reference'] ?? '', 100, false),'remarks' => string_value($header['remarks'] ?? '', 6000, in_array($type, ['RETURN','DISPOSAL','ISSUE','ADJUSTMENT'], true))];
+        if ($type === 'RECEIPT') {
+            foreach (['po_number', 'sales_invoice_number'] as $field) {
+                if (array_key_exists($field, $header)) {
+                    $data[$field] = string_value($header[$field], 120, false);
+                }
+            }
+        }
         if ($editId) {
             ensure(isset($existing['id']), 'Draft not found.');
             $id = $editId;

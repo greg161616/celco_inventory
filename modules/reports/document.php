@@ -57,7 +57,7 @@ if ($format !== 'prepare') {
 layout_start($form['title']);
 page_link($form['back'], 'Back to document');
 echo '<form method="post" class="panel">' . csrf_field() . '<input type="hidden" name="version" value="' . e($version) . '"><h2>Paper fields</h2><p>' . e($form['number']) . ' · These optional entries apply to this print copy for 30 minutes.</p><div class="form-grid">';
-foreach ($form['supplement'] as $label) field('fields[' . $label . ']', $label, $extra['fields'][$label] ?? '');
+foreach ($form['supplement'] as $label) field('fields[' . $label . ']', $label, $extra['fields'][$label] ?? $form['meta'][$label] ?? '');
 echo '</div>';
 if ($form['line_fields']) {
     echo '<h2>Material lines</h2>';

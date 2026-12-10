@@ -34,7 +34,7 @@ function module_nav(): array
 }
 function field(string $name, string $label, mixed $value = '', string $type = 'text', array $options = [], bool $required = false, ?int $minLength = null): void
 {
-    echo '<label class="field"><span>' . e($label) . ($required ? ' *' : '') . '</span>';
+    echo '<label class="field"><span>' . e($label) . '</span>';
     $attr = ' name="' . e($name) . '" ' . ($required ? 'required' : '');
     if ($minLength !== null) $attr .= ' minlength="' . $minLength . '"';
     if ($type === 'select') {
@@ -178,7 +178,7 @@ function material_picker(string $name, string $transactionType): void
     [$records,$locations,$inStockOnly] = material_catalog($transactionType);
     $stockAttr = $inStockOnly ? ' data-stock-locations="' . e(json_encode($locations, JSON_THROW_ON_ERROR)) . '"' : '';
     $placeholder = $inStockOnly && !$records ? 'No materials in stock' : 'Select…';
-    echo '<div class="material-selection"><label class="field"><span>Material *</span><select class="form-select" name="' . e($name) . '"' . $stockAttr . ' required><option value="">' . $placeholder . '</option>';
+    echo '<div class="material-selection"><label class="field"><span>Material</span><select class="form-select" name="' . e($name) . '"' . $stockAttr . ' required><option value="">' . $placeholder . '</option>';
     foreach (array_column($records, null, 'id') as $material) {
         echo '<option value="' . e($material['id']) . '" data-unit="' . e($material['unit']) . '">' . e($material['label']) . '</option>';
     }
