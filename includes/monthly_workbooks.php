@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/inventory.php';
+
 const WORKBOOK_FILE_HEADER = "<?php http_response_code(404); exit; __halt_compiler();\n";
 
 function monthly_workbook_dir(): string
@@ -42,9 +44,30 @@ function monthly_display_value(string $value, string $field): string
 {
     if (!is_numeric($value)) return $value;
 
-    if ($field === 'amount') return number_format((float)$value, 2);
-    $places = $field === 'cost' ? 4 : 3;
+    if (in_array($field, ['amount','cost'], true)) return number_format((float)$value, 2);
+    $places = 2;
     return rtrim(rtrim(number_format((float)$value, $places), '0'), '.');
+}
+
+function monthly_average_cost(array $entry, array $columns): string
+{
+    $map = array_flip($columns);
+    $cells = $entry['cells'];
+    $get = static function (string $label) use ($map, $cells): string {
+        $column = $map[$label] ?? null;
+        return $column === null ? '0' : ($cells[$column] ?? '0');
+    };
+    $openingQuantity = $get('Opening quantity');
+    $purchasedQuantity = $get('Purchased quantity');
+    if (bccomp(bcadd($openingQuantity, $purchasedQuantity, 8), '0', 8) <= 0) {
+        return '';
+    }
+    return monthly_display_value(weighted_average_cost(
+        $get('Opening amount'),
+        $get('Purchased amount'),
+        $openingQuantity,
+        $purchasedQuantity
+    ), 'cost');
 }
 
 function monthly_stats(array $books): array

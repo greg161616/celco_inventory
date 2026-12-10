@@ -32,6 +32,17 @@ function vat_exclusive_unit_cost(string $gross): string
     $net = bcdiv(bcmul($gross, '100', 8), '112', 6);
     return bcadd(bcadd($net, '0.005', 6), '0', 2);
 }
+function weighted_average_cost(string $lastMonthCost, string $currentMonthCost, string $lastMonthQuantity, string $currentMonthQuantity): string
+{
+    foreach ([$lastMonthCost,$currentMonthCost,$lastMonthQuantity,$currentMonthQuantity] as $value) {
+        ensure(is_numeric($value), 'Invalid monthly inventory amount or quantity.');
+    }
+    $totalCost = bcadd($lastMonthCost, $currentMonthCost, 8);
+    $totalQuantity = bcadd($lastMonthQuantity, $currentMonthQuantity, 8);
+    ensure(bccomp($totalQuantity, '0', 8) > 0, 'Total monthly quantity must be greater than zero.');
+    $average = bcdiv($totalCost, $totalQuantity, 8);
+    return bcadd(bcadd($average, '0.005', 8), '0', 2);
+}
 function document_line(string $type, array $line, array $previous = []): array
 {
     $material = active_ref('materials', $line['material_id'] ?? null, true, $previous['material_id'] ?? null);

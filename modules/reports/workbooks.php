@@ -59,7 +59,7 @@ if ($line!==null) {
     $columns = match($sheet['type'] ?? $view) {
         'recap','tickets' => ['row'=>'Row'] + $sheet['columns'],
         'meters' => ['source'=>'Sheet / row','serial'=>'Serial No.','meter'=>'Meter / source group','receipt'=>'Purchase / RR reference','used'=>'Date used','status'=>'Recorded status'],
-        default => ['source'=>'Sheet / row','name'=>'Description','opening'=>'Opening qty.','purchased'=>'Purchased','returned'=>'Returned','issued'=>'Issued','closing'=>'Closing qty.','cost'=>'Closing unit cost','amount'=>'Closing amount'],
+        default => ['source'=>'Sheet / row','name'=>'Description','opening'=>'Opening qty.','purchased'=>'Purchased','returned'=>'Returned','issued'=>'Issued','closing'=>'Closing qty.','cost'=>'Current average cost','amount'=>'Closing amount'],
     };
     foreach ($selected as $key=>$s) {
         if ($view==='materials' && $s['type']!=='stock' || $view==='meters' && $s['type']!=='meters') continue;
@@ -72,10 +72,11 @@ if ($line!==null) {
             if ($s['type']==='stock') {
                 $record=['source'=>$locator,'name'=>$v['A'] ?? ''];
                 foreach (['opening'=>'Opening quantity','purchased'=>'Purchased quantity','returned'=>'Returned quantity','issued'=>'Issued quantity',
-                          'closing'=>'Closing quantity','cost'=>'Closing unit cost','amount'=>'Closing amount'] as $out=>$label) {
+                          'closing'=>'Closing quantity','amount'=>'Closing amount'] as $out=>$label) {
                     $value=$v[$map[$label] ?? ''] ?? '';
                     $record[$out]=monthly_display_value($value,$out);
                 }
+                $record['cost']=monthly_average_cost($entry,$s['columns']);
             } elseif ($s['type']==='meters') {
                 $record=['source'=>$locator,'serial'=>$v['C'],'meter'=>$v['A'],'receipt'=>$v['B'],'used'=>$v['D'] ?? '','status'=>$v['G'] ?? ''];
             } else {
