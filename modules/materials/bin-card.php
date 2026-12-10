@@ -37,7 +37,9 @@ if ($material) {
 if (!$materials) {
     echo '<p class="panel">Add a material to start its bin card.</p>';
     if (can('materials.manage')) {
+        echo '<div class="list-actions">';
         dialog_link('modules/materials/index.php?edit=1', 'Add material', 'btn btn-primary');
+        echo '</div>';
     }
 } else {
     echo '<form method="get" class="panel"><div class="form-grid">';

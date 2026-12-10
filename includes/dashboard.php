@@ -44,7 +44,7 @@ function dashboard_data(array $input): array
     ];
     $today = rows("SELECT m.name Material,u.code Unit,d.document_type Type,SUM(l.quantity) Quantity $movement AND d.document_type IN ('RECEIPT','ISSUE') GROUP BY m.id,m.name,u.code,d.document_type", [date('Y-m-d'),date('Y-m-d'),...$stockArgs]);
     $tables = [
-        'Recent movements' => rows("SELECT d.document_no Document,m.name Material,w.name Warehouse,v.quantity_delta Quantity,u.code Unit,v.posted_at Posted $movement ORDER BY v.id DESC LIMIT 10", $moveArgs),
+        'Recent movements' => rows("SELECT d.document_no Document,m.name Material,w.name Warehouse,v.quantity_delta Quantity,u.code Unit,v.posted_at Posted $movement ORDER BY COALESCE(v.posting_order,v.id) DESC,v.id DESC LIMIT 10", $moveArgs),
         'Low-stock warnings' => rows("SELECT name Material,unit Unit,available_qty Available,reorder_level Minimum FROM ($available) a WHERE available_qty<=reorder_level ORDER BY available_qty,name LIMIT 12", $stockArgs),
         'Pending requests' => rows("SELECT r.request_no Request,r.status Status,r.created_at Created $req AND r.status='SUBMITTED' ORDER BY r.id DESC LIMIT 8"),
         'Available stock' => rows("SELECT name Material,unit Unit,available_qty Available FROM ($available) a ORDER BY name LIMIT 15", $stockArgs),

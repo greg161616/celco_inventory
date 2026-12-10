@@ -50,7 +50,7 @@ function field(string $name, string $label, mixed $value = '', string $type = 't
     }
     echo '</label>';
 }
-function options_for(string $table): array
+function options_for(string $table, array $includeIds = []): array
 {
     if ($table === 'roles') {
         return array_column(rows("SELECT id,CONCAT(name,' (',code,')') AS label FROM roles ORDER BY name,code"), 'label', 'id');
@@ -61,7 +61,11 @@ function options_for(string $table): array
     $where = match ($table) {
         'projects' => " WHERE status IN ('ACTIVE','PLANNED')",'units' => '',default => ' WHERE is_active=1'
     };
-    return array_column(rows("SELECT id,$label label FROM $table$where ORDER BY label"), 'label', 'id');
+    $includeIds = array_values(array_unique(array_filter($includeIds)));
+    if ($where && $includeIds) {
+        $where .= ' OR id IN (' . implode(',', array_fill(0, count($includeIds), '?')) . ')';
+    }
+    return array_column(rows("SELECT id,$label label FROM $table$where ORDER BY label", $where ? $includeIds : []), 'label', 'id');
 }
 function table_html(array $columns, array $records, ?callable $action = null, bool $searchable = false): void
 {
@@ -134,9 +138,9 @@ function print_button(): void
     echo '<button type="button" class="btn btn-outline-primary no-print" data-print>Print</button>';
 }
 
-function material_catalog(string $transactionType): array
+function material_catalog(string $transactionType, bool $includeOutOfStock = false): array
 {
-    $inStockOnly = $transactionType !== 'RECEIPT';
+    $inStockOnly = $transactionType !== 'RECEIPT' && !$includeOutOfStock;
     $select = "SELECT m.id,CONCAT(m.material_code,' · ',m.name) label,u.code unit";
     $from = ' FROM materials m JOIN units u ON u.id=m.unit_id';
     if ($inStockOnly) {
@@ -173,9 +177,9 @@ function material_checklist(string $transactionType, array $selected = []): void
     }
     echo '</div>';
 }
-function material_picker(string $name, string $transactionType): void
+function material_picker(string $name, string $transactionType, bool $includeOutOfStock = false): void
 {
-    [$records,$locations,$inStockOnly] = material_catalog($transactionType);
+    [$records,$locations,$inStockOnly] = material_catalog($transactionType, $includeOutOfStock);
     $stockAttr = $inStockOnly ? ' data-stock-locations="' . e(json_encode($locations, JSON_THROW_ON_ERROR)) . '"' : '';
     $placeholder = $inStockOnly && !$records ? 'No materials in stock' : 'Select…';
     echo '<div class="material-selection"><label class="field"><span>Material</span><select class="form-select" name="' . e($name) . '"' . $stockAttr . ' required><option value="">' . $placeholder . '</option>';

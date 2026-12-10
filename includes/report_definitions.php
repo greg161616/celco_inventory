@@ -95,7 +95,7 @@ function report_definitions(): array
          JOIN warehouses w ON w.id=s.warehouse_id JOIN materials m ON m.id=s.material_id $units
          WHERE d.status='POSTED' /*FILTERS*/",
         $stockFilters + ['date' => 'v.posted_at','document_type' => 'd.document_type'],
-        'v.posted_at, v.id',
+        'v.posted_at, COALESCE(v.posting_order,v.id), v.id',
         ['quantity_delta'],
         'Balance after is specific to the material, warehouse and condition on that movement.'
     );

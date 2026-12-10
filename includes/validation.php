@@ -51,11 +51,11 @@ function password_value(mixed $value): string
     ensure(mb_check_encoding($value, 'UTF-8') && !str_contains($value, "\0"), 'The password contains an invalid character.');
     return $value;
 }
-function active_ref(string $table, mixed $id, bool $required = true): ?int
+function active_ref(string $table, mixed $id, bool $required = true, mixed $retainedId = null): ?int
 {
     $id = id_value($id, $required);
-    if ($id === null) {
-        return null;
+    if ($id === null || $id === (int)$retainedId) {
+        return $id;
     }
     $status = match ($table) {
         'projects' => " AND status IN ('PLANNED','ACTIVE')",'units','roles' => '',default => ' AND is_active=1'

@@ -37,7 +37,9 @@ if ($section === 'roles') {
         button_action('save', 'Save role', true);
         echo '</form>';
     } else {
+        echo '<div class="list-actions">';
         dialog_link($base . '&new=1', 'New role', 'btn btn-primary');
+        echo '</div>';
         table_html(['code' => 'Code','name' => 'Role','description' => 'Description','members' => 'Accounts'], rows('SELECT r.id,r.code,r.name,r.description,(SELECT COUNT(*) FROM users u WHERE u.role_id=r.id) members FROM roles r ORDER BY r.name,r.code' . page_limit()), fn ($r) => dialog_link($base . '&id=' . $r['id'],'Permissions'));
         pager((int)scalar('SELECT COUNT(*) FROM roles'));
     }
@@ -61,7 +63,9 @@ if ($section === 'roles') {
         table_html(['created_at' => 'Time','action' => 'Action','entity_type' => 'Entity'], rows('SELECT created_at,action,entity_type FROM audit_logs WHERE user_id=? ORDER BY id DESC LIMIT 20', [$id]));
     }
 } else {
+    echo '<div class="list-actions">';
     dialog_link($base . '?new=1', 'New account', 'btn btn-primary');
+    echo '</div>';
     echo '<form class="panel">';
     field('q', 'Search accounts', $_GET['q'] ?? '');
     echo '<button class="btn btn-light">Search</button></form>';

@@ -318,6 +318,7 @@
       let line;
       if (materialWizard) {
         line = appendLine();
+        if (form.hasAttribute('data-edit-posted') && !form.hasAttribute('data-request-linked')) line.dataset.materialExtraLine = '';
       } else {
         if (index) addLineButton.click();
         line = lines.lastElementChild;
@@ -330,7 +331,7 @@
       restoreMaterial(line, item);
       if (materialWizard) {
         const destination = line.querySelector('[name$="[to_warehouse_id]"]');
-        if (destination && form.elements.warehouse_id) destination.value = form.elements.warehouse_id.value;
+        if (destination && form.elements.warehouse_id && !item.to_warehouse_id) destination.value = form.elements.warehouse_id.value;
         line.querySelector('legend').textContent = line.querySelector(materialSelector).selectedOptions[0].textContent;
       }
     });

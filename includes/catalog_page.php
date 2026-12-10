@@ -125,17 +125,22 @@ if ($edit) {
         echo '<h2>Stock balances</h2>';
         table_html(['name' => 'Material','warehouse' => 'Warehouse','stock_condition' => 'Condition','quantity' => 'Quantity','unit' => 'Unit'], rows("SELECT m.name,w.name warehouse,s.stock_condition,s.quantity,u.code unit $join WHERE $key=? ORDER BY m.name,w.name", [$id]));
         echo '<h2>Recent movements</h2>';
-        table_html(['document_no' => 'Document','posted_at' => 'Posted','quantity_delta' => 'Change','unit' => 'Unit','balance_after' => 'Balance'], rows("SELECT d.document_no,v.posted_at,v.quantity_delta,v.balance_after,u.code unit $join JOIN stock_movements v ON v.stock_id=s.id JOIN stock_document_lines l ON l.id=v.document_line_id JOIN stock_documents d ON d.id=l.document_id WHERE $key=? ORDER BY v.id DESC LIMIT 50", [$id]));
+        table_html(['document_no' => 'Document','posted_at' => 'Posted','quantity_delta' => 'Change','unit' => 'Unit','balance_after' => 'Balance'], rows("SELECT d.document_no,v.posted_at,v.quantity_delta,v.balance_after,u.code unit $join JOIN stock_movements v ON v.stock_id=s.id JOIN stock_document_lines l ON l.id=v.document_line_id JOIN stock_documents d ON d.id=l.document_id WHERE $key=? ORDER BY COALESCE(v.posting_order,v.id) DESC,v.id DESC LIMIT 50", [$id]));
     }
 } else {
-    if ($manage) {
-        dialog_link($base . '?edit=1', $module === 'materials' ? 'Add material' : 'Add record', 'btn btn-primary');
-    }
-    if ($module === 'materials') {
-        dialog_link('modules/materials/bin-card.php','Bin cards');
+    if ($manage || $module === 'materials') {
+        echo '<div class="list-actions">';
+        if ($module === 'materials') {
+            dialog_link('modules/materials/bin-card.php', 'Bin cards');
+            if ($manage) {
+                dialog_link('modules/materials/import.php', 'Import Excel');
+            }
+            page_link('modules/materials/export.php', 'Export Excel');
+        }
         if ($manage) {
-            dialog_link('modules/materials/import.php', 'Import Excel');
-        }page_link('modules/materials/export.php', 'Export Excel');
+            dialog_link($base . '?edit=1', $module === 'materials' ? 'Add material' : 'Add record', 'btn btn-primary');
+        }
+        echo '</div>';
     }
     $liveFilters = $module === 'materials';
     echo '<form method="get" class="panel form-grid"' . ($liveFilters ? ' data-material-filters action="' . e(app_url($base)) . '"' : '') . '>';

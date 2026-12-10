@@ -96,8 +96,11 @@ if ($r) {
     echo '</div></form>';
 } else {
     if (can('requisition.create')) {
+        echo '<div class="list-actions">';
         page_link($base . '?new=1', 'New request', 'btn btn-primary');
-    }$all = can('requisition.approve') || can('stock.issue');
+        echo '</div>';
+    }
+    $all = can('requisition.approve') || can('stock.issue');
     $q = '%' . string_value($_GET['q'] ?? '', 80, false) . '%';
     $where = ' WHERE request_no LIKE ?' . ($all ? '' : ' AND requested_by=?');
     $args = $all ? [$q] : [$q,$actor];

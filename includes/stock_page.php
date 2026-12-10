@@ -39,13 +39,14 @@ $typeLabels = [
     'DISPOSAL' => 'Disposals'
 ];
 $id = id_value($_GET['id'] ?? null, false);
+$editVersion = $id && isset($_GET['edit']) ? draft_version($id) : null;
 $doc = $id ? row('SELECT d.*,u.username creator,p.username poster FROM stock_documents d JOIN users u ON u.id=d.created_by LEFT JOIN users p ON p.id=d.posted_by WHERE d.id=? AND d.document_type=?', [$id,$type]) : null;
 ensure(!$id || $doc, 'Document not found.');
 post_action(function () use ($base, $id, $doc, $actor, $type) {
     $action = $_POST['action'] ?? '';
-    if ($action === 'edit') {
-        ensure($doc && $doc['status'] === 'DRAFT' && can_edit_stock_document($doc, $actor), 'Only an authorized user may edit this draft.');
-        save_document($type, $_POST, $_POST['lines'] ?? [], $actor, $doc['document_no'], false, $id);
+    if ($action === 'edit' || $action === 'edit_posted') {
+        ensure($doc && can_edit_stock_document($doc, $actor), 'This transaction cannot be edited.');
+        save_document($type, $_POST, $_POST['lines'] ?? [], $actor, $doc['document_no'], false, $id, editPosted: $action === 'edit_posted');
         return $base . '&id=' . $id;
     }
     if ($action === 'create') {
@@ -72,17 +73,21 @@ post_action(function () use ($base, $id, $doc, $actor, $type) {
 layout_start($typeLabels[$type], $module);
 $currencyLabel = currency_symbol(setting('currency', 'PHP'));
 $editing = $doc && isset($_GET['edit']);
+$editingPosted = $editing && $doc['status'] === 'POSTED';
 if ($editing) {
-    ensure($doc['status'] === 'DRAFT' && can_edit_stock_document($doc, $actor), 'Only an authorized user may edit this draft.');
+    ensure(can_edit_stock_document($doc, $actor), 'This transaction cannot be edited.');
 }
 if ($doc && !$editing) {
-    $canEditDraft = $doc['status'] === 'DRAFT' && can_edit_stock_document($doc, $actor);
-    if ($canEditDraft) {
-        page_link($base . '&id=' . $id . '&edit=1', 'Edit draft');
-    }
+    $reverse = row("SELECT document_no,posted_at,remarks FROM stock_documents WHERE reverses_document_id=? AND status='POSTED'", [$id]);
+    $doc['display_status'] = $reverse ? 'REVERSED' : $doc['status'];
+    $canEdit = can_edit_stock_document($doc, $actor);
     page_link($base, 'History', 'btn btn-outline-primary stock-history-link');
     document_print_controls($type, $id);
-    echo '<article class="panel"><h2>' . e($doc['document_no']) . '</h2><p>' . e($doc['status']) . ' · ' . e($doc['document_date']) . ' · Created by ' . e($doc['creator']) . '</p><p>' . nl2br(e($doc['remarks'])) . '</p>';
+    echo '<article class="panel"><header class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-2"><h2 class="m-0">' . e($doc['document_no']) . '</h2>';
+    if ($canEdit) {
+        page_link($base . '&id=' . $id . '&edit=1', 'Edit', 'btn btn-primary no-print');
+    }
+    echo '</header><p>' . e($doc['display_status']) . ' · ' . e($doc['document_date']) . ' · Created by ' . e($doc['creator']) . '</p><p>' . nl2br(e($doc['remarks'])) . '</p>';
     $context = row('SELECT s.name Supplier,dep.name Department,e.full_name Employee,p.name Project FROM stock_documents d LEFT JOIN suppliers s ON s.id=d.supplier_id LEFT JOIN departments dep ON dep.id=d.department_id LEFT JOIN employees e ON e.id=d.recipient_employee_id LEFT JOIN projects p ON p.id=d.project_id WHERE d.id=?', [$id]);
     if ($type === 'RECEIPT') {
         $context += ['PO number' => $doc['po_number'], 'Sales invoice number' => $doc['sales_invoice_number']];
@@ -109,14 +114,13 @@ if ($doc && !$editing) {
     echo '<div class="stock-lines">';
     table_html($lineColumns, $lines);
     echo '</div>';
-    $reverse = row('SELECT document_no,posted_at,remarks FROM stock_documents WHERE reverses_document_id=?', [$id]);
     if ($reverse) {
         table_html(['document_no' => 'Reversal','posted_at' => 'Posted','remarks' => 'Reason'], [$reverse]);
     }
     echo '</article><form method="post" class="no-print">' . csrf_field();
     if ($doc['status'] === 'DRAFT') {
         button_action('post', $type === 'DISPOSAL' ? 'Approve and post' : 'Post document', true);
-        if ($canEditDraft) {
+        if ($canEdit) {
             button_action('cancel', 'Cancel draft', true);
         }
     } elseif ($doc['status'] === 'POSTED' && !$reverse && can('stock.reverse')) {
@@ -126,7 +130,6 @@ if ($doc && !$editing) {
     echo '</form>';
 } elseif (isset($_GET['new']) || $editing) {
     page_link($base, 'History', 'btn btn-outline-primary stock-history-link');
-    $wh = options_for('warehouses');
     $recentReceipt = $type === 'RECEIPT' && !$editing
         ? row("SELECT d.supplier_id,l.to_warehouse_id FROM stock_documents d JOIN stock_document_lines l ON l.document_id=d.id WHERE d.document_type='RECEIPT' AND d.status='POSTED' AND d.created_by=? ORDER BY d.id DESC,l.id ASC LIMIT 1", [$actor])
         : null;
@@ -154,30 +157,33 @@ if ($doc && !$editing) {
             }
         }unset($line);
     }
+    $wh = options_for('warehouses', $editingPosted ? [...array_column($prefill, 'from_warehouse_id'), ...array_column($prefill, 'to_warehouse_id')] : []);
+    $savedHeader = $editingPosted ? $doc : [];
     $requestLinkedDraft = $editing && $type === 'ISSUE' && $prefill
         && count(array_filter($prefill, static fn($line) => $line['requisition_item_id'] !== null)) === count($prefill);
-    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-material-wizard' . ($requestLinkedDraft ? ' data-request-linked' : '') . ' data-request-id="' . e($type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e(draft_version($id)) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2>';
+    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-material-wizard' . ($editingPosted ? ' data-edit-posted' : '') . ($requestLinkedDraft ? ' data-request-linked' : '') . ' data-request-id="' . e(!$editing && $type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e($editVersion) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2>';
     echo '<div class="form-grid' . ($type === 'RECEIPT' ? ' receipt-details-grid' : '') . '">';
     field('document_date', 'Document date', $doc['document_date'] ?? date('Y-m-d'), 'date', [], true);
     field('external_reference', $type === 'RECEIPT' ? 'Delivery or other reference' : 'Delivery, PO or work reference', $doc['external_reference'] ?? '');
     if ($type === 'RECEIPT') {
         field('po_number', 'PO number', $doc['po_number'] ?? '');
         field('sales_invoice_number', 'Sales invoice number', $doc['sales_invoice_number'] ?? '');
-        field('supplier_id', 'Supplier', $doc['supplier_id'] ?? $recentReceipt['supplier_id'] ?? '', 'select', options_for('suppliers'));
+        field('supplier_id', 'Supplier', $doc['supplier_id'] ?? $recentReceipt['supplier_id'] ?? '', 'select', options_for('suppliers', [$savedHeader['supplier_id'] ?? null]));
         field('warehouse_id', 'Receiving warehouse', $receivingWarehouse, 'select', $wh, true);
     }
     if (in_array($type, ['ISSUE','RETURN'], true)) {
-        field('department_id', 'Department', $doc['department_id'] ?? '', 'select', options_for('departments'), $type === 'ISSUE');
-        field('recipient_employee_id', $type === 'ISSUE' ? 'Receiving employee' : 'Returning employee', $doc['recipient_employee_id'] ?? '', 'select', options_for('employees'), true);
-        field('project_id', 'Project / work order', $doc['project_id'] ?? '', 'select', options_for('projects'));
+        field('department_id', 'Department', $doc['department_id'] ?? '', 'select', options_for('departments', [$savedHeader['department_id'] ?? null]), $type === 'ISSUE');
+        field('recipient_employee_id', $type === 'ISSUE' ? 'Receiving employee' : 'Returning employee', $doc['recipient_employee_id'] ?? '', 'select', options_for('employees', [$savedHeader['recipient_employee_id'] ?? null]), true);
+        field('project_id', 'Project / work order', $doc['project_id'] ?? '', 'select', options_for('projects', [$savedHeader['project_id'] ?? null]));
     }
     field('remarks', 'Purpose / inspection remarks', $doc['remarks'] ?? '', 'textarea', [], in_array($type, ['ISSUE','RETURN','ADJUSTMENT','DISPOSAL'], true));
     echo '</div>';
     $selectedMaterials = array_column($prefill, 'material_id');
     echo '<section data-material-picker' . ($editing ? ' hidden' : '') . '><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';
     material_checklist($type, $selectedMaterials);
-    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details' . ($editing ? '' : ' hidden') . '><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back' . ($requestLinkedDraft ? ' hidden' : '') . '>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Material line</legend><div class="form-grid">';
-    material_picker('lines[0][material_id]', $type);
+    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details' . ($editing ? '' : ' hidden') . '><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back' . ($requestLinkedDraft || $editingPosted ? ' hidden' : '') . '>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Material line</legend><div class="form-grid">';
+    if ($editingPosted) echo '<input type="hidden" name="lines[0][id]" value="">';
+    material_picker('lines[0][material_id]', $type, $editingPosted);
     field('lines[0][quantity]', 'Quantity', '', 'text', [], true);
     if ($type === 'RECEIPT') {
         field('lines[0][original_unit_cost]', 'Original unit cost including 12% VAT (' . $currencyLabel . ')');
@@ -217,7 +223,11 @@ if ($doc && !$editing) {
     field('lines[0][serials]', 'Serial numbers (one per line)', '', 'textarea');
     field('lines[0][remarks]', 'Line remarks');
     echo '</div><div data-serial-options></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line' . ($requestLinkedDraft ? ' hidden' : '') . '>Add another material line</button></section><div data-material-save' . ($editing ? '' : ' hidden') . '>';
-    button_action($editing ? 'edit' : 'create', 'Save draft for review');
+    if ($editingPosted) {
+        button_action('edit_posted', 'Save posted changes', true, 'Update this transaction and its stock records.');
+    } else {
+        button_action($editing ? 'edit' : 'create', 'Save draft for review');
+    }
     echo '</div>';
     echo '</form>';
 } else {
@@ -225,8 +235,9 @@ if ($doc && !$editing) {
     foreach ($types as $t) {
         echo '<a class="btn ' . ($t === $type ? 'btn-primary' : 'btn-outline-primary') . '" href="' . e(app_url("modules/$module/index.php?type=$t")) . '"' . ($t === $type ? ' aria-current="page"' : '') . '>' . e($typeLabels[$t]) . '</a> ';
     }
-    echo '</nav>';
+    echo '</nav><div class="list-actions">';
     page_link($base . '&new=1', 'New ' . $typeLabels[$type], 'btn btn-primary');
+    echo '</div>';
     if ($type === 'DISPOSAL') {
         echo '<h2>Materials awaiting inspection or disposal</h2>';
         table_html(['material' => 'Material','warehouse' => 'Warehouse','stock_condition' => 'Condition','quantity' => 'On hand','unit' => 'Unit'], rows("SELECT m.name material,w.name warehouse,s.stock_condition,s.quantity,u.code unit FROM inventory_stocks s JOIN materials m ON m.id=s.material_id JOIN warehouses w ON w.id=s.warehouse_id JOIN units u ON u.id=m.unit_id WHERE s.stock_condition<>'GOOD' AND s.quantity>0 ORDER BY w.name,m.name LIMIT 100"));
@@ -243,11 +254,13 @@ if ($doc && !$editing) {
     $args = [$type, ...array_fill(0, count($searchFields), $q)];
     $where = ' WHERE document_type=? AND (' . implode(' LIKE ? OR ', $searchFields) . ' LIKE ?)';
     table_html(
-        ['document_no' => 'Document','document_date' => 'Date','status' => 'Status','external_reference' => 'Reference'],
-        rows("SELECT id,created_by,document_type,document_no,document_date,status,external_reference FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),
+        ['document_no' => 'Document','document_date' => 'Date','display_status' => 'Status','external_reference' => 'Reference'],
+        rows("SELECT id,created_by,document_type,document_no,document_date,status,external_reference,
+            CASE WHEN EXISTS (SELECT 1 FROM stock_documents r WHERE r.reverses_document_id=stock_documents.id AND r.status='POSTED')
+                 THEN 'REVERSED' ELSE status END AS display_status FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),
         function ($r) use ($base, $actor) {
             page_link($base . '&id=' . $r['id'], 'Review');
-            if ($r['status'] === 'DRAFT' && can_edit_stock_document($r, $actor)) {
+            if (can_edit_stock_document($r, $actor)) {
                 page_link($base . '&id=' . $r['id'] . '&edit=1', 'Edit');
             }
         }

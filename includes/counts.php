@@ -94,7 +94,7 @@ function count_transition(int $id, string $action, int $actor): void
         ensure($action === 'approve' && can('stock_count.approve') && $actor != $c['counted_by'] && $c['status'] === 'REVIEWED', 'A second authorized reviewer must approve a submitted count.');
         $warehouse = (int)$c['warehouse_id'];
         lock_rows('warehouses', [$warehouse]);
-        $snapshot = scalar("SELECT JSON_UNQUOTE(JSON_EXTRACT(details,'$.movement_id')) FROM audit_logs WHERE action='COUNT_SNAPSHOT' AND entity_type='stock_counts' AND entity_id=? ORDER BY id DESC LIMIT 1", [$id]);
+        $snapshot = scalar("SELECT JSON_UNQUOTE(JSON_EXTRACT(details,'$.movement_id')) FROM audit_logs WHERE action IN ('COUNT_SNAPSHOT','COUNT_SNAPSHOT_INVALIDATED') AND entity_type='stock_counts' AND entity_id=? ORDER BY id DESC LIMIT 1", [$id]);
         ensure($snapshot !== false && $snapshot !== null && (int)$snapshot === warehouse_watermark($warehouse), 'Movements occurred after the snapshot or its history is unavailable. Cancel this count and recount.');
         $lines = [];
         $items = rows('SELECT i.*,m.is_serialized FROM stock_count_items i JOIN materials m ON m.id=i.material_id WHERE stock_count_id=? ORDER BY i.material_id,i.id', [$id]);

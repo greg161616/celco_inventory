@@ -51,7 +51,7 @@ function bin_card_form(int $materialId, ?int $warehouseId, string $condition, ?s
             WHERE s.material_id=? AND s.warehouse_id=? AND s.stock_condition=? AND d.status='POSTED'";
         $args = [$materialId, $warehouseId, $condition];
         if ($from !== null) {
-            $opening = row('SELECT v.balance_after' . $ledger . ' AND v.posted_at<? ORDER BY v.id DESC LIMIT 1', [...$args, $from]);
+            $opening = row('SELECT v.balance_after' . $ledger . ' AND v.posted_at<? ORDER BY COALESCE(v.posting_order,v.id) DESC,v.id DESC LIMIT 1', [...$args, $from]);
             if ($opening !== null) {
                 $entries[] = ['date' => $from, 'reference' => 'Balance brought forward', 'receipts' => '', 'issues' => '', 'balance' => $opening['balance_after']];
             }
@@ -65,7 +65,7 @@ function bin_card_form(int $materialId, ?int $warehouseId, string $condition, ?s
         $statement = run_sql('SELECT DATE(v.posted_at) AS date,d.document_no AS reference,
             CASE WHEN v.direction=\'IN\' THEN v.quantity_delta END AS receipts,
             CASE WHEN v.direction=\'OUT\' THEN -v.quantity_delta END AS issues,
-            v.balance_after AS balance' . $ledger . ' ORDER BY v.id LIMIT 5001', $args);
+            v.balance_after AS balance' . $ledger . ' ORDER BY COALESCE(v.posting_order,v.id),v.id LIMIT 5001', $args);
         foreach ($statement as $entry) {
             $entries[] = $entry;
         }

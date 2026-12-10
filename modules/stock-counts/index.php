@@ -84,7 +84,11 @@ if ($c) {
         button_action('create', 'Start counting session');
         echo '</form>';
 } else {
-    if (can('stock_count.manage')) dialog_link($base . '?new=1', 'Start counting session', 'btn btn-primary');
+    if (can('stock_count.manage')) {
+        echo '<div class="list-actions">';
+        dialog_link($base . '?new=1', 'Start counting session', 'btn btn-primary');
+        echo '</div>';
+    }
     table_html(['count_no' => 'Count','warehouse' => 'Warehouse','count_date' => 'Count date','status' => 'Status'], rows('SELECT c.id,c.count_no,w.name warehouse,c.count_date,c.status FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id ORDER BY c.id DESC' . page_limit()), fn ($r) => dialog_link($base . '?id=' . $r['id'],'Open count'));
     pager((int)scalar('SELECT COUNT(*) FROM stock_counts'));
 }layout_end();
