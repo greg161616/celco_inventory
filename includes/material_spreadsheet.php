@@ -183,14 +183,14 @@ function material_workbook_columns(): array
     return [
         'material_code' => 'Material code', 'name' => 'Material name', 'specification' => 'Specifications',
         'category' => 'Category', 'unit' => 'Unit code', 'reorder_level' => 'Minimum stock',
-        'is_serialized' => 'Serial tracking', 'is_active' => 'Active',
+        'is_serialized' => 'Serial tracking', 'is_active' => 'Active', 'supply_type' => 'Supply type',
     ];
 }
 
 function material_export_query(): string
 {
     return 'SELECT m.material_code,m.name,m.specification,c.name AS category,u.code AS unit,
-        m.reorder_level,m.is_serialized,m.is_active FROM materials m JOIN categories c ON c.id=m.category_id
+        m.reorder_level,m.is_serialized,m.is_active,m.supply_type FROM materials m JOIN categories c ON c.id=m.category_id
         JOIN units u ON u.id=m.unit_id ORDER BY m.id';
 }
 
@@ -244,6 +244,10 @@ function material_import_plan(array $input, string $mode): array
                     'is_serialized' => (int) choice((string) (($record['is_serialized'] ?? '') === '' ? '0' : $record['is_serialized']), ['0','1']),
                     'is_active' => (int) choice((string) (($record['is_active'] ?? '') === '' ? '1' : $record['is_active']), ['0','1']),
                 ];
+                if (($record['supply_type'] ?? '') !== '') {
+                    ensure(in_array($record['supply_type'], MATERIAL_SUPPLY_TYPES, true), 'Choose Office Supply or Material Supplies for the supply type.');
+                    $data['supply_type'] = $record['supply_type'];
+                }
                 $changed = false;
                 foreach ($data as $key => $value) {
                     if ((string) $value !== (string) $old[$key]) {

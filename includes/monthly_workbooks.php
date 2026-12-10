@@ -83,7 +83,7 @@ function monthly_source_material(array $snapshot, string $book, int $sheetIndex,
     if (($sheet['type']??'')!=='stock' || !in_array($entry['kind']??'',['Material','Supplemental'],true)) {
         throw new DomainException('Choose a material line in the workbook.');
     }
-    $values=['name'=>trim($entry['cells']['A'])];
+    $values=['name'=>trim($entry['cells']['A']), 'supply_type'=>$book === 'office' ? 'Office Supply' : 'Material Supplies'];
     $col=array_search('Reorder level',$sheet['columns'],true);
     $level=$col === false ? null : ($entry['cells'][$col] ?? null);
     if ($level!==null && preg_match('/^\d+(\.\d{1,3})?$/D',$level)) $values['reorder_level']=$level;

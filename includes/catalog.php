@@ -1,11 +1,13 @@
 <?php
 
 declare(strict_types=1);
+const MATERIAL_SUPPLY_TYPES = ['Office Supply', 'Material Supplies'];
+
 // Field definitions are also the allowlist for identifiers used in generated SQL.
 function catalogs(): array
 {
     return [
-        'materials' => ['material_code' => ['Material code','code',50],'name' => ['Material name','text',150],'specification' => ['Specifications','memo',6000,false],'category_id' => ['Category','ref','categories'],'unit_id' => ['Unit','ref','units'],'reorder_level' => ['Minimum stock','qty',0],'is_serialized' => ['Serial tracking','bool',0],'is_active' => ['Active','bool',1]],
+        'materials' => ['material_code' => ['Material code','code',50],'name' => ['Material name','text',150],'supply_type' => ['Supply type','enum',MATERIAL_SUPPLY_TYPES],'specification' => ['Specifications','memo',6000,false],'category_id' => ['Category','ref','categories'],'unit_id' => ['Unit','ref','units'],'reorder_level' => ['Minimum stock','qty',0],'is_serialized' => ['Serial tracking','bool',0],'is_active' => ['Active','bool',1]],
         'categories' => ['name' => ['Category name','text',150],'description' => ['Description','text',255,false],'is_active' => ['Active','bool',1]],
         'units' => ['code' => ['Unit code','text',20],'name' => ['Unit name','text',150]],
         'suppliers' => ['supplier_code' => ['Supplier code','text',40],'name' => ['Supplier name','text',150],'contact_person' => ['Contact person','text',120,false],'phone' => ['Phone','text',40,false],'email' => ['Email','email',190,false],'address' => ['Address','memo',2000,false],'is_active' => ['Active','bool',1]],
@@ -19,6 +21,10 @@ function catalog_data(string $table, array $input): array
 {
     $data = [];
     foreach (catalogs()[$table] as $key => $def) {
+        // Older workbooks omit this field. Keep the saved type on updates and use the database default on inserts.
+        if ($key === 'supply_type' && !array_key_exists($key, $input)) {
+            continue;
+        }
         [$label,$type,$arg] = $def;
         $required = $def[3] ?? true;
         $v = $input[$key] ?? null;

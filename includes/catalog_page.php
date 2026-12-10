@@ -8,7 +8,7 @@ $fields = catalogs()[$module];
 if ($module === 'materials') {
     $paperLabels = ['material_code'=>'Stock No. / material code','name'=>'Name of item','specification'=>'Description / specifications','unit_id'=>'Unit of measure'];
     foreach ($paperLabels as $key => $label) $fields[$key][0] = $label;
-    $fields = array_replace(array_fill_keys(['material_code','name','unit_id','specification','category_id','reorder_level','is_serialized','is_active'], null), $fields);
+    $fields = array_replace(array_fill_keys(['material_code','name','unit_id','specification','supply_type','category_id','reorder_level','is_serialized','is_active'], null), $fields);
 }
 $title = module_nav()[$module]['label'];
 $singular = ['materials'=>'material','categories'=>'category','units'=>'unit','suppliers'=>'supplier','warehouses'=>'warehouse','departments'=>'department','employees'=>'employee','projects'=>'project'][$module];
@@ -65,7 +65,7 @@ post_action(function () use ($module, $id, $base) {
     return $base . '?id=' . catalog_save($module, $_POST, $id);
 }, $base . ($formParams ? '?' . http_build_query($formParams) : ''));
 if ($module === 'materials' && !$id && !$edit && ($_GET['tab'] ?? '') === 'balance') {
-    $query = http_build_query(array_intersect_key($_GET, ['q' => true, 'page' => true]));
+    $query = http_build_query(array_intersect_key($_GET, ['q' => true, 'category' => true, 'supply_type' => true, 'page' => true]));
     redirect_to('modules/stock-balance/index.php' . ($query === '' ? '' : '?' . $query));
 }
 $record = $id ? row("SELECT * FROM $module WHERE id=?", [$id]) : $workbookDefaults;
@@ -79,7 +79,7 @@ if ($edit) {
     }
     echo '<div class="form-grid">';
     foreach ($fields as $key => [$label,$type,$arg]) {
-        if ($module === 'materials' && $key === 'category_id') echo '</div><h2>Inventory settings</h2><div class="form-grid">';
+        if ($module === 'materials' && $key === 'supply_type') echo '</div><h2>Inventory settings</h2><div class="form-grid">';
         $options = match ($type) {
             'ref' => options_for($arg),'bool' => [1 => 'Yes',0 => 'No'],'enum' => array_combine($arg, $arg),default => []
         };
@@ -160,6 +160,12 @@ if ($edit) {
         }
     }
     if ($module === 'materials') {
+        $supplyType = $_GET['supply_type'] ?? '';
+        if ($supplyType !== '') {
+            $where[] = 't.supply_type=?';
+            $args[] = choice($supplyType, MATERIAL_SUPPLY_TYPES);
+        }
+        field('supply_type', 'Supply type', $supplyType, 'select', array_combine(MATERIAL_SUPPLY_TYPES, MATERIAL_SUPPLY_TYPES));
         field('category', 'Category', $_GET['category'] ?? '', 'select', options_for('categories'));
         if (!empty($_GET['category'])) {
             $where[] = 't.category_id=?';

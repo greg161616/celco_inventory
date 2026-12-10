@@ -13,7 +13,7 @@ CELCO IMS records the receipt, issue, return, transfer, count and disposal of el
    composer check-platform-reqs --no-dev
    ```
 
-4. Start Apache and MySQL from the XAMPP Control Panel. Make `storage/logs` and `storage/uploads` writable by Apache. Enable Apache overrides for this application so its access controls take effect.
+4. Start Apache and MySQL from the XAMPP Control Panel. Apply [the material supply type migration](database/migrations/001_material_supply_type.sql) once to the existing `celco_ims` database. Make `storage/logs` and `storage/uploads` writable by Apache. Enable Apache overrides for this application so its access controls take effect.
 5. Open [CELCO IMS on XAMPP](http://localhost/inventory-management/). Sign in with your assigned account. On an installation with no active administrator, the server operator can create the first account from an interactive terminal.
 
    ```powershell
@@ -34,7 +34,7 @@ CELCO IMS records the receipt, issue, return, transfer, count and disposal of el
 | `layouts/`, `assets/` | Shared interface, CELCO branding, local styles, scripts and browser libraries |
 | `auth/`, `cli/` | Sign-in, account maintenance and operator setup |
 | `api/` | Authenticated lookups, stock availability, requisition loading, dashboard and notifications, plus the company logo |
-| `database/migrations/` | Reserved for separately reviewed migrations |
+| `database/migrations/` | Schema updates for existing installations |
 | `storage/` | Protected application logs, upload and export directories |
 | `tests/` | Independent MariaDB fixture, PHP integration suites and browser acceptance suite |
 | `vendor/` | Locked Composer runtime dependencies |

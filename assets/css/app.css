@@ -231,7 +231,7 @@ textarea.form-control { min-height: 4.5rem; }
     .stock-lines td, .balance-by-material td { overflow-wrap: normal; }
     .stock-lines th { white-space: nowrap; }
     .stock-lines :is(th, td):is(:nth-child(3), :nth-child(5)),
-    .balance-by-material :is(th, td):nth-child(n+4):not(:last-child),
+    .balance-by-material :is(th, td):nth-child(n+6):not(:last-child),
     .balance-by-unit :is(th, td):nth-child(n+2) {
         white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums;
     }
