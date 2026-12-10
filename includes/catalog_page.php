@@ -65,7 +65,7 @@ post_action(function () use ($module, $id, $base) {
     return $base . '?id=' . catalog_save($module, $_POST, $id);
 }, $base . ($formParams ? '?' . http_build_query($formParams) : ''));
 if ($module === 'materials' && !$id && !$edit && ($_GET['tab'] ?? '') === 'balance') {
-    $query = http_build_query(array_intersect_key($_GET, ['q' => true, 'category' => true, 'supply_type' => true, 'page' => true]));
+    $query = http_build_query(array_intersect_key($_GET, ['q' => true, 'category' => true, 'supply_type' => true, 'page' => true, 'view' => true]));
     redirect_to('modules/stock-balance/index.php' . ($query === '' ? '' : '?' . $query));
 }
 $record = $id ? row("SELECT * FROM $module WHERE id=?", [$id]) : $workbookDefaults;

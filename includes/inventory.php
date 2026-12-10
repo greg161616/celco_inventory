@@ -121,8 +121,13 @@ function save_document(string $type, array $header, array $lines, int $actor, st
         $submittedRequestItems = [];
         foreach ($lines as $input) {
             $line = document_line($type, $input);
-            if ($type === 'RECEIPT' && !$editId && $line['unit_cost'] !== null) {
-                $line['unit_cost'] = vat_exclusive_unit_cost($line['unit_cost']);
+            if ($type === 'RECEIPT') {
+                // Older create forms submitted a gross unit_cost. Older edit forms submitted the saved net cost.
+                $gross = $input['original_unit_cost'] ?? ($editId ? null : $line['unit_cost']);
+                if ($gross !== null && $gross !== '') {
+                    $line['original_unit_cost'] = decimal_value($gross, 4);
+                    $line['unit_cost'] = vat_exclusive_unit_cost($line['original_unit_cost']);
+                }
             }
             if ($requiredRequestItems) {
                 ensure($line['requisition_item_id'] && in_array((string)$line['requisition_item_id'], $requiredRequestItems, true), 'Keep every approved request line linked to its issuance.');

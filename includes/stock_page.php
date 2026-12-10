@@ -131,6 +131,7 @@ if ($doc && !$editing) {
         : setting('default_warehouse');
     $condition = array_combine(CONDITIONS, CONDITIONS);
     $prefill = [];
+    $hasLegacyReceiptCost = false;
     if ($editing) {
         $prefill = rows("SELECT l.*,m.name material,IF(l.from_warehouse_id IS NULL,'IN','OUT') direction FROM stock_document_lines l JOIN materials m ON m.id=l.material_id WHERE l.document_id=? ORDER BY l.id", [$id]);
         $serials = rows('SELECT x.document_line_id,s.serial_number FROM stock_document_line_serials x JOIN material_serials s ON s.id=x.serial_id JOIN stock_document_lines l ON l.id=x.document_line_id WHERE l.document_id=? ORDER BY x.id', [$id]);
@@ -140,6 +141,13 @@ if ($doc && !$editing) {
         }
         foreach ($prefill as &$line) {
             $line['serials'] = implode("\n", $assigned[$line['id']] ?? []);
+            if ($type === 'RECEIPT') {
+                if ($line['original_unit_cost'] !== null) {
+                    unset($line['unit_cost']);
+                } elseif ($line['unit_cost'] !== null) {
+                    $hasLegacyReceiptCost = true;
+                }
+            }
         }unset($line);
     }
     $requestLinkedDraft = $editing && $type === 'ISSUE' && $prefill
@@ -164,11 +172,13 @@ if ($doc && !$editing) {
     echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details' . ($editing ? '' : ' hidden') . '><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back' . ($requestLinkedDraft ? ' hidden' : '') . '>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Material line</legend><div class="form-grid">';
     material_picker('lines[0][material_id]', $type);
     field('lines[0][quantity]', 'Quantity', '', 'text', [], true);
-    if (in_array($type, ['RECEIPT','OPENING','ISSUE','RETURN'], true)) {
-        $costLabel = $type === 'RECEIPT'
-            ? ($editing ? 'Unit cost (VAT-exclusive; already adjusted)' : 'Unit cost (including 12% VAT; removed on save)')
-            : 'Unit cost (' . $currencyLabel . ')';
-        field('lines[0][unit_cost]', $costLabel);
+    if ($type === 'RECEIPT') {
+        field('lines[0][original_unit_cost]', 'Original unit cost including 12% VAT (' . $currencyLabel . ')');
+        if ($hasLegacyReceiptCost) {
+            field('lines[0][unit_cost]', 'Previously recorded unit cost (used when original is blank)');
+        }
+    } elseif (in_array($type, ['OPENING','ISSUE','RETURN'], true)) {
+        field('lines[0][unit_cost]', 'Unit cost (' . $currencyLabel . ')');
     }
     if ($type === 'ADJUSTMENT') {
         field('lines[0][direction]', 'Direction', '', 'select', ['IN' => 'Increase','OUT' => 'Decrease'], true);
