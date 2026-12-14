@@ -23,17 +23,17 @@ function submitted_number(string $kind, array $input): string
     ensure(hash_equals(hash_hmac('sha256', $kind . '|' . $number, csrf_token()), (string)($input['signature'] ?? '')), 'This draft form expired. Reload the form.');
     return $number;
 }
-function serial_names(mixed $value): array
+function serial_names(mixed $value, ?string $field = null): array
 {
     $items = is_array($value) ? $value : preg_split('/[\r\n,]+/', (string)$value);
     $names = [];
     foreach ($items as $item) {
-        $name = string_value($item, 100, false);
+        $name = string_value($item, 100, false, $field);
         if ($name !== null) {
             $names[] = $name;
         }
     }
-    ensure(count($names) === count(array_unique(array_map('mb_strtolower', $names))), 'A serial number appears twice.');
+    ensure(count($names) === count(array_unique(array_map('mb_strtolower', $names))), 'A serial number appears twice.', $field);
     return $names;
 }
 function vat_exclusive_unit_cost(string $gross): string
@@ -52,24 +52,25 @@ function weighted_average_cost(string $lastMonthCost, string $currentMonthCost, 
     $average = bcdiv($totalCost, $totalQuantity, 8);
     return bcadd(bcadd($average, '0.005', 8), '0', 2);
 }
-function document_line(string $type, array $line, array $previous = []): array
+function document_line(string $type, array $line, array $previous = [], string $fieldPrefix = 'lines[0]', ?string $sourceWarehouseField = null): array
 {
-    $material = active_ref('materials', $line['material_id'] ?? null, true, $previous['material_id'] ?? null);
-    $qty = decimal_value($line['quantity'] ?? null, 2, true);
+    $material = active_ref('materials', $line['material_id'] ?? null, true, $previous['material_id'] ?? null, $fieldPrefix . '[material_id]');
+    $qty = decimal_value($line['quantity'] ?? null, 2, true, $fieldPrefix . '[quantity]');
     $from = in_array($type, ['ISSUE','TRANSFER','DISPOSAL'], true) || ($type === 'ADJUSTMENT' && ($line['direction'] ?? '') === 'OUT');
     $to = in_array($type, ['OPENING','RECEIPT','RETURN','TRANSFER'], true) || ($type === 'ADJUSTMENT' && ($line['direction'] ?? '') === 'IN');
-    ensure($from || $to, 'Choose an adjustment direction.');
-    $src = $from ? active_ref('warehouses', $line['from_warehouse_id'] ?? null, true, $previous['from_warehouse_id'] ?? null) : null;
-    $dst = $to ? active_ref('warehouses', $line['to_warehouse_id'] ?? null, true, $previous['to_warehouse_id'] ?? null) : null;
-    $sc = $from ? choice($line['from_condition'] ?? 'GOOD', CONDITIONS) : null;
-    $dc = $to ? choice($line['to_condition'] ?? 'GOOD', CONDITIONS) : null;
-    ensure($type !== 'ISSUE' || $sc === 'GOOD', 'Only good stock can be issued.');
-    ensure($type !== 'DISPOSAL' || $sc !== 'GOOD', 'Inspect and reclassify good stock before disposal.');
-    ensure(!$src || !$dst || $src !== $dst || $sc !== $dc, 'Choose different stock locations or conditions.');
-    $cost = ($line['unit_cost'] ?? '') !== '' ? decimal_value($line['unit_cost'], 2) : null;
-    $request = $type === 'ISSUE' ? id_value($line['requisition_item_id'] ?? null, false) : null;
-    $original = $type === 'RETURN' ? id_value($line['return_of_line_id'] ?? null) : null;
-    return ['material_id' => $material,'quantity' => $qty,'unit_cost' => $cost,'from_warehouse_id' => $src,'from_condition' => $sc,'to_warehouse_id' => $dst,'to_condition' => $dc,'requisition_item_id' => $request,'return_of_line_id' => $original,'remarks' => string_value($line['remarks'] ?? null, 255, false)];
+    ensure($from || $to, 'Choose an adjustment direction.', $fieldPrefix . '[direction]');
+    $srcField = $sourceWarehouseField ?? $fieldPrefix . '[from_warehouse_id]';
+    $src = $from ? active_ref('warehouses', $line['from_warehouse_id'] ?? null, true, $previous['from_warehouse_id'] ?? null, $srcField) : null;
+    $dst = $to ? active_ref('warehouses', $line['to_warehouse_id'] ?? null, true, $previous['to_warehouse_id'] ?? null, $fieldPrefix . '[to_warehouse_id]') : null;
+    $sc = $from ? choice($line['from_condition'] ?? 'GOOD', CONDITIONS, $fieldPrefix . '[from_condition]') : null;
+    $dc = $to ? choice($line['to_condition'] ?? 'GOOD', CONDITIONS, $fieldPrefix . '[to_condition]') : null;
+    ensure($type !== 'ISSUE' || $sc === 'GOOD', 'Only good stock can be issued.', $fieldPrefix . '[from_condition]');
+    ensure($type !== 'DISPOSAL' || $sc !== 'GOOD', 'Inspect and reclassify good stock before disposal.', $fieldPrefix . '[from_condition]');
+    ensure(!$src || !$dst || $src !== $dst || $sc !== $dc, 'Choose different stock locations or conditions.', $fieldPrefix . '[to_condition]');
+    $cost = ($line['unit_cost'] ?? '') !== '' ? decimal_value($line['unit_cost'], 2, false, $fieldPrefix . '[unit_cost]') : null;
+    $request = $type === 'ISSUE' ? id_value($line['requisition_item_id'] ?? null, false, $fieldPrefix . '[requisition_item_id]') : null;
+    $original = $type === 'RETURN' ? id_value($line['return_of_line_id'] ?? null, true, $fieldPrefix . '[material_id]') : null;
+    return ['material_id' => $material,'quantity' => $qty,'unit_cost' => $cost,'from_warehouse_id' => $src,'from_condition' => $sc,'to_warehouse_id' => $dst,'to_condition' => $dc,'requisition_item_id' => $request,'return_of_line_id' => $original,'remarks' => string_value($line['remarks'] ?? null, 255, false, $fieldPrefix . '[remarks]')];
 }
 function insert_record(string $table, array $data): int
 {
@@ -131,43 +132,47 @@ function save_document(string $type, array $header, array $lines, int $actor, st
             }
         }
         ensure(!$editId || is_array($before), 'Transaction not found.');
-        ensure(count($lines) > 0 && (count($lines) <= 150 || ($countAdjustment && $type === 'ADJUSTMENT') || ($editPosted && count($lines) <= count($before[1]))), 'Add between one and 150 material lines.');
+        ensure(count($lines) > 0 && (count($lines) <= 150 || ($countAdjustment && $type === 'ADJUSTMENT') || ($editPosted && count($lines) <= count($before[1]))), 'Add between one and 150 material lines.', 'lines[0][material_id]');
         $original = $editPosted ? $before[0] : [];
         $header += $original;
-        $employee = active_ref('employees', $header['recipient_employee_id'] ?? null, in_array($type, ['ISSUE','RETURN'], true), $original['recipient_employee_id'] ?? null);
-        $department = active_ref('departments', $header['department_id'] ?? null, $type === 'ISSUE', $original['department_id'] ?? null);
-        $project = active_ref('projects', $header['project_id'] ?? null, false, $original['project_id'] ?? null);
+        $employee = active_ref('employees', $header['recipient_employee_id'] ?? null, in_array($type, ['ISSUE','RETURN'], true), $original['recipient_employee_id'] ?? null, 'recipient_employee_id');
+        $department = active_ref('departments', $header['department_id'] ?? null, $type === 'ISSUE', $original['department_id'] ?? null, 'department_id');
+        $project = active_ref('projects', $header['project_id'] ?? null, false, $original['project_id'] ?? null, 'project_id');
         if ($employee && $department && (!$editPosted || $employee != $original['recipient_employee_id'] || $department != $original['department_id'])) {
-            ensure(scalar('SELECT department_id FROM employees WHERE id=?', [$employee]) == $department, 'Employee belongs to another department.');
+            ensure(scalar('SELECT department_id FROM employees WHERE id=?', [$employee]) == $department, 'Employee belongs to another department.', 'recipient_employee_id');
         }
         if ($project && $department && (!$editPosted || $project != $original['project_id'] || $department != $original['department_id'])) {
             $dep = scalar('SELECT department_id FROM projects WHERE id=?', [$project]);
-            ensure(!$dep || $dep == $department, 'Project belongs to another department.');
+            ensure(!$dep || $dep == $department, 'Project belongs to another department.', 'project_id');
         }
-        $data = ['document_no' => string_value($number, 50),'document_type' => $type,'document_date' => date_value($header['document_date'] ?? ''),'created_by' => $actor,'supplier_id' => active_ref('suppliers', $header['supplier_id'] ?? null, false, $original['supplier_id'] ?? null),'recipient_employee_id' => $employee,'department_id' => $department,'project_id' => $project,'external_reference' => string_value($header['external_reference'] ?? '', 100, false),'remarks' => string_value($header['remarks'] ?? '', 6000, in_array($type, ['RETURN','DISPOSAL','ISSUE','ADJUSTMENT'], true))];
+        $data = ['document_no' => string_value($number, 50),'document_type' => $type,'document_date' => date_value($header['document_date'] ?? '', 'document_date'),'created_by' => $actor,'supplier_id' => active_ref('suppliers', $header['supplier_id'] ?? null, false, $original['supplier_id'] ?? null, 'supplier_id'),'recipient_employee_id' => $employee,'department_id' => $department,'project_id' => $project,'external_reference' => string_value($header['external_reference'] ?? '', 100, false, 'external_reference'),'remarks' => string_value($header['remarks'] ?? '', 6000, in_array($type, ['RETURN','DISPOSAL','ISSUE','ADJUSTMENT'], true), 'remarks')];
         foreach (array_keys(STOCK_REFERENCE_FIELDS[$type] ?? []) as $field) {
             if (array_key_exists($field, $header)) {
-                $data[$field] = string_value($header[$field], 120, false);
+                $data[$field] = string_value($header[$field], 120, false, $field);
             }
         }
         if ($type === 'ISSUE') {
             foreach (array_keys(ISSUE_SIGNATORY_FIELDS) as $field) {
                 if (array_key_exists($field, $header)) {
-                    $data[$field] = active_ref('employees', $header[$field], false, $before[0][$field] ?? null);
+                    $data[$field] = active_ref('employees', $header[$field], false, $before[0][$field] ?? null, $field);
                 }
             }
         }
         $oldLines = $editPosted ? array_column($before[1], null, 'id') : [];
         $prepared = [];
         foreach ($lines as $key => $input) {
-            $lineId = $editPosted ? id_value($input['id'] ?? null, false) : null;
+            $lineId = $editPosted ? id_value($input['id'] ?? null, false, 'lines[' . $key . '][id]') : null;
             $prior = $oldLines[$lineId] ?? [];
-            ensure($lineId === null || $prior, 'A submitted line belongs to another transaction.');
+            ensure($lineId === null || $prior, 'A submitted line belongs to another transaction.', 'lines[' . $key . '][material_id]');
             if ($prior && !array_key_exists('unit_cost', $input) && !array_key_exists('original_unit_cost', $input)) {
                 $lines[$key]['unit_cost'] = $input['unit_cost'] = $prior['unit_cost'];
                 $lines[$key]['original_unit_cost'] = $prior['original_unit_cost'];
             }
-            $prepared[$key] = document_line($type, $input, $prior);
+            $sourceWarehouseField = array_key_exists('source_warehouse_id', $header) ? 'source_warehouse_id' : null;
+            if ($sourceWarehouseField !== null) {
+                $input['from_warehouse_id'] = $header[$sourceWarehouseField];
+            }
+            $prepared[$key] = document_line($type, $input, $prior, 'lines[' . $key . ']', $sourceWarehouseField);
         }
         if ($editPosted) {
             require_once __DIR__ . '/posted_edits.php';
@@ -195,48 +200,48 @@ function save_document(string $type, array $header, array $lines, int $actor, st
                 $gross = $input['original_unit_cost'] ?? ($editId ? null : $line['unit_cost']);
                 $line['original_unit_cost'] = null;
                 if ($gross !== null && $gross !== '') {
-                    $line['original_unit_cost'] = decimal_value($gross, 2);
+                    $line['original_unit_cost'] = decimal_value($gross, 2, false, 'lines[' . $key . '][original_unit_cost]');
                     $line['unit_cost'] = vat_exclusive_unit_cost($line['original_unit_cost']);
                 }
             }
             if ($requiredRequestItems) {
-                ensure($line['requisition_item_id'] && in_array((string)$line['requisition_item_id'], $requiredRequestItems, true), 'Keep every approved request line linked to its issuance.');
+                ensure($line['requisition_item_id'] && in_array((string)$line['requisition_item_id'], $requiredRequestItems, true), 'Keep every approved request line linked to its issuance.', 'lines[' . $key . '][requisition_item_id]');
             }
             if ($line['requisition_item_id']) {
                 $submittedRequestItems[] = (string)$line['requisition_item_id'];
                 $req = scalar('SELECT requisition_id FROM requisition_items WHERE id=?', [$line['requisition_item_id']]);
-                ensure($req && (!$requestId || $req == $requestId), 'Choose items on the same requisition.');
+                ensure($req && (!$requestId || $req == $requestId), 'Choose items on the same requisition.', 'lines[' . $key . '][requisition_item_id]');
                 $requestId = $req;
             }
-            $lid = $editPosted ? id_value($input['id'] ?? null, false) : null;
+            $lid = $editPosted ? id_value($input['id'] ?? null, false, 'lines[' . $key . '][id]') : null;
             if ($lid !== null) {
-                ensure(isset($oldLines[$lid]), 'A submitted line has changed or belongs to another transaction.');
+                ensure(isset($oldLines[$lid]), 'A submitted line has changed or belongs to another transaction.', 'lines[' . $key . '][material_id]');
                 unset($oldLines[$lid]);
                 run_sql('UPDATE stock_document_lines SET ' . implode('=?,',array_keys($line)) . '=? WHERE document_id=? AND id=?', [...array_values($line), $id, $lid]);
             } else {
                 $lid = insert_record('stock_document_lines', ['document_id' => $id] + $line);
             }
             $serialized = scalar('SELECT is_serialized FROM materials WHERE id=? FOR UPDATE', [$line['material_id']]);
-            $names = serial_names($input['serials'] ?? '');
+            $names = serial_names($input['serials'] ?? '', 'lines[' . $key . '][serials]');
             $serialsMatch = $serialized
                 ? (!$editPosted && $type === 'ISSUE' && $allowIncompleteIssueSerials) || bccomp($line['quantity'], (string)count($names), 2) === 0
                 : !$names;
-            ensure($serialsMatch, 'Serial count must match the whole-number quantity for tracked material.');
+            ensure($serialsMatch, 'Serial count must match the whole-number quantity for tracked material.', 'lines[' . $key . '][serials]');
             foreach ($names as $name) {
                 $sid = scalar('SELECT id FROM material_serials WHERE material_id=? AND serial_number=?', [$line['material_id'],$name]);
                 if (!$sid && !$line['from_warehouse_id'] && $type !== 'RETURN') {
                     $sid = insert_record('material_serials', ['material_id' => $line['material_id'],'serial_number' => $name]);
                 }
-                ensure((bool)$sid && !isset($used[$sid]), 'Invalid or repeated serial number on this document.');
+                ensure((bool)$sid && !isset($used[$sid]), 'Invalid or repeated serial number on this document.', 'lines[' . $key . '][serials]');
                 $used[$sid] = true;
                 insert_record('stock_document_line_serials', ['document_line_id' => $lid,'serial_id' => $sid]);
             }
         }
         if ($requiredRequestItems) {
-            ensure(count($submittedRequestItems) === count($requiredRequestItems) && !array_diff($requiredRequestItems, $submittedRequestItems), 'Keep every approved request line in its issuance.');
+            ensure(count($submittedRequestItems) === count($requiredRequestItems) && !array_diff($requiredRequestItems, $submittedRequestItems), 'Keep every approved request line in its issuance.', 'lines[0][requisition_item_id]');
         }
         if ($requestId) {
-            ensure(count($submittedRequestItems) === count($lines), 'Use separate documents for direct and requisition issues.');
+            ensure(count($submittedRequestItems) === count($lines), 'Use separate documents for direct and requisition issues.', 'lines[0][requisition_item_id]');
         }
         if ($editPosted) {
             finish_posted_edit($id, $actor, $before, $oldLines);
@@ -282,12 +287,12 @@ function lock_stocks(array $lines): array
         $ids[$key] = $id;
     }return $ids;
 }
-function move_stock(int $line, int $stock, string $direction, string $qty): void
+function move_stock(int $line, int $stock, string $direction, string $qty, string $field = 'lines[0][quantity]'): void
 {
     $delta = $direction === 'OUT' ? '-' . $qty : $qty;
     $balance = (string)scalar('SELECT quantity FROM inventory_stocks WHERE id=? FOR UPDATE', [$stock]);
     $after = bcadd($balance, $delta, 2);
-    ensure(bccomp($after, '0', 2) >= 0, 'Insufficient stock in the selected warehouse and condition.');
+    ensure(bccomp($after, '0', 2) >= 0, 'Insufficient stock in the selected warehouse and condition.', $field);
     run_sql('UPDATE inventory_stocks SET quantity=? WHERE id=?', [$after,$stock]);
     insert_record('stock_movements', ['document_line_id' => $line,'stock_id' => $stock,'direction' => $direction,'quantity_delta' => $delta,'balance_after' => $after]);
 }
@@ -305,48 +310,48 @@ function serial_transition(array $line, string $type, ?string $originalType): ar
     };
     return [serial_state($line, 'from', $before), serial_state($line, 'to', $after)];
 }
-function move_serials(array $line, string $type, ?string $originalType = null): void
+function move_serials(array $line, string $type, ?string $originalType = null, string $fieldPrefix = 'lines[0]'): void
 {
     $serials = rows('SELECT s.id,s.state,s.warehouse_id,s.stock_condition,s.material_id FROM stock_document_line_serials x JOIN material_serials s ON s.id=x.serial_id WHERE x.document_line_id=? ORDER BY s.id FOR UPDATE', [$line['id']]);
     $tracked = scalar('SELECT is_serialized FROM materials WHERE id=?', [$line['material_id']]);
-    ensure($tracked ? bccomp((string)count($serials), $line['quantity'], 2) === 0 : !$serials, 'Quantity and serial assignments differ.');
+    ensure($tracked ? bccomp((string)count($serials), $line['quantity'], 2) === 0 : !$serials, 'Quantity and serial assignments differ.', $fieldPrefix . '[serials]');
     [[$expect,$warehouse,$condition],[$state,$destination,$newCondition]] = serial_transition($line, $type, $originalType);
     foreach ($serials as $s) {
-        ensure($s['material_id'] == $line['material_id'] && $s['state'] === $expect && $s['warehouse_id'] == $warehouse && $s['stock_condition'] === $condition, 'Serial number is unavailable at the expected location.');
+        ensure($s['material_id'] == $line['material_id'] && $s['state'] === $expect && $s['warehouse_id'] == $warehouse && $s['stock_condition'] === $condition, 'Serial number is unavailable at the expected location.', $fieldPrefix . '[serials]');
         if ($type === 'RETURN') {
-            ensure((bool)scalar('SELECT id FROM stock_document_line_serials WHERE document_line_id=? AND serial_id=?', [$line['return_of_line_id'],$s['id']]), 'Serial was not on the original issue.');
+            ensure((bool)scalar('SELECT id FROM stock_document_line_serials WHERE document_line_id=? AND serial_id=?', [$line['return_of_line_id'],$s['id']]), 'Serial was not on the original issue.', $fieldPrefix . '[serials]');
             $latest = scalar("SELECT l.id FROM stock_document_line_serials x JOIN stock_document_lines l ON l.id=x.document_line_id JOIN stock_documents d ON d.id=l.document_id LEFT JOIN stock_documents r ON r.reverses_document_id=d.id AND r.status='POSTED' WHERE x.serial_id=? AND d.status='POSTED' AND d.document_type<>'REVERSAL' AND r.id IS NULL ORDER BY (SELECT MAX(COALESCE(v.posting_order,v.id)) FROM stock_movements v WHERE v.document_line_id=l.id) DESC, l.id DESC LIMIT 1", [$s['id']]);
-            ensure($latest == $line['return_of_line_id'], 'Serial has a later issue.');
+            ensure($latest == $line['return_of_line_id'], 'Serial has a later issue.', $fieldPrefix . '[serials]');
         }
         run_sql('UPDATE material_serials SET state=?,warehouse_id=?,stock_condition=? WHERE id=?', [$state,$destination,$newCondition,$s['id']]);
     }
 }
-function validate_original_issue(array $line, array $doc): void
+function validate_original_issue(array $line, array $doc, string $fieldPrefix = 'lines[0]'): void
 {
     $source = row("SELECT l.material_id,l.quantity,d.id,d.document_type,d.status,d.recipient_employee_id FROM stock_document_lines l JOIN stock_documents d ON d.id=l.document_id WHERE l.id=? FOR UPDATE", [$line['return_of_line_id']]);
-    ensure($source && $source['document_type'] === 'ISSUE' && $source['status'] === 'POSTED' && $source['material_id'] == $line['material_id'], 'Choose a posted issue line for this material.');
-    ensure(!scalar("SELECT id FROM stock_documents WHERE reverses_document_id=? AND status='POSTED'", [$source['id']]), 'The original issue has been reversed.');
+    ensure($source && $source['document_type'] === 'ISSUE' && $source['status'] === 'POSTED' && $source['material_id'] == $line['material_id'], 'Choose a posted issue line for this material.', $fieldPrefix . '[material_id]');
+    ensure(!scalar("SELECT id FROM stock_documents WHERE reverses_document_id=? AND status='POSTED'", [$source['id']]), 'The original issue has been reversed.', $fieldPrefix . '[material_id]');
     if (($doc['status'] ?? '') === 'POSTED') {
         $positions = row('SELECT MIN(CASE WHEN document_line_id=? THEN COALESCE(posting_order,id) END) AS issuance,
             MIN(CASE WHEN document_line_id=? THEN COALESCE(posting_order,id) END) AS returned
             FROM stock_movements WHERE document_line_id IN (?,?)',
             [$line['return_of_line_id'],$line['id'],$line['return_of_line_id'],$line['id']]);
         ensure($positions['issuance'] !== null && $positions['returned'] !== null && $positions['issuance'] < $positions['returned'],
-            'Choose an issue that was posted before this return.');
+            'Choose an issue that was posted before this return.', $fieldPrefix . '[material_id]');
     }
     $returned = scalar("SELECT COALESCE(SUM(l.quantity),0) FROM stock_document_lines l JOIN stock_documents d ON d.id=l.document_id LEFT JOIN stock_documents r ON r.reverses_document_id=d.id AND r.status='POSTED' WHERE l.return_of_line_id=? AND (d.status='POSTED' OR d.id=?) AND r.id IS NULL", [$line['return_of_line_id'],$doc['id']]);
-    ensure(bccomp($returned, $source['quantity'], 2) <= 0, 'Cumulative returns exceed the original issue.');
+    ensure(bccomp($returned, $source['quantity'], 2) <= 0, 'Cumulative returns exceed the original issue.', $fieldPrefix . '[quantity]');
 }
-function validate_issuance(array $line, array $doc): int
+function validate_issuance(array $line, array $doc, string $fieldPrefix = 'lines[0]'): int
 {
     $item = row('SELECT ri.material_id,r.id,r.status,r.warehouse_id,r.department_id,r.project_id FROM requisition_items ri JOIN requisitions r ON r.id=ri.requisition_id WHERE ri.id=? FOR UPDATE', [$line['requisition_item_id']]);
     $posted = $doc['status'] === 'POSTED';
     $statuses = $posted ? ['APPROVED','PARTIALLY_ISSUED','ISSUED','CLOSED'] : ['APPROVED','PARTIALLY_ISSUED'];
-    ensure($item && in_array($item['status'], $statuses, true) && $item['material_id'] == $line['material_id'] && $item['warehouse_id'] == $line['from_warehouse_id'] && $item['department_id'] == $doc['department_id'] && $item['project_id'] == $doc['project_id'], 'Requisition, warehouse, project, department and material must match an approved request.');
+    ensure($item && in_array($item['status'], $statuses, true) && $item['material_id'] == $line['material_id'] && $item['warehouse_id'] == $line['from_warehouse_id'] && $item['department_id'] == $doc['department_id'] && $item['project_id'] == $doc['project_id'], 'Requisition, warehouse, project, department and material must match an approved request.', $fieldPrefix . '[requisition_item_id]');
     $remaining = scalar('SELECT remaining_qty FROM v_requisition_fulfillment WHERE requisition_item_id=?', [$line['requisition_item_id']]);
     // The fulfillment view already includes the corrected quantity of a posted issue.
     $total = $posted ? '0' : scalar('SELECT SUM(quantity) FROM stock_document_lines WHERE document_id=? AND requisition_item_id=?', [$doc['id'],$line['requisition_item_id']]);
-    ensure($remaining !== null && bccomp($total, $remaining, 2) <= 0, 'Issue exceeds remaining approved quantity.');
+    ensure($remaining !== null && bccomp($total, $remaining, 2) <= 0, 'Issue exceeds remaining approved quantity.', $fieldPrefix . '[quantity]');
     return (int)$item['id'];
 }
 function refresh_fulfillment(int $request): void
@@ -355,7 +360,7 @@ function refresh_fulfillment(int $request): void
     $status = bccomp($s['remaining'], '0', 2) === 0 ? 'ISSUED' : (bccomp($s['issued'], '0', 2) > 0 ? 'PARTIALLY_ISSUED' : 'APPROVED');
     run_sql('UPDATE requisitions SET status=? WHERE id=?', [$status,$request]);
 }
-function validate_posting_shape(string $type, array $line): void
+function validate_posting_shape(string $type, array $line, string $fieldPrefix = 'lines[0]'): void
 {
     $from = $line['from_warehouse_id'] !== null;
     $to = $line['to_warehouse_id'] !== null;
@@ -369,9 +374,9 @@ function validate_posting_shape(string $type, array $line): void
         'REVERSAL' => $line['reverses_line_id'] !== null,
         default => false,
     };
-    ensure($valid, 'Document type, condition and stock locations do not agree. Review the draft.');
-    ensure($type === 'ISSUE' || $line['requisition_item_id'] === null, 'Only an issuance can fulfill a request.');
-    ensure($type === 'RETURN' || $line['return_of_line_id'] === null, 'Only a return can reference an issued line.');
+    ensure($valid, 'Document type, condition and stock locations do not agree. Review the draft.', $fieldPrefix . '[from_condition]');
+    ensure($type === 'ISSUE' || $line['requisition_item_id'] === null, 'Only an issuance can fulfill a request.', $fieldPrefix . '[requisition_item_id]');
+    ensure($type === 'RETURN' || $line['return_of_line_id'] === null, 'Only a return can reference an issued line.', $fieldPrefix . '[material_id]');
 }
 function post_document(int $id, int $actor, ?string $expectedType = null): void
 {
@@ -387,7 +392,7 @@ function post_document(int $id, int $actor, ?string $expectedType = null): void
             ensure($doc['created_by'] != $actor, 'A second authorized officer must approve disposal.');
         }
         $lines = rows('SELECT * FROM stock_document_lines WHERE document_id=? ORDER BY id FOR UPDATE', [$id]);
-        ensure((bool)$lines, 'Add a material line.');
+        ensure((bool)$lines, 'Add a material line.', 'lines[0][material_id]');
         $warehouses = [...array_column($lines, 'from_warehouse_id'),...array_column($lines, 'to_warehouse_id')];
         lock_rows('warehouses', $warehouses);
         lock_rows('materials', array_column($lines, 'material_id'));
@@ -400,18 +405,19 @@ function post_document(int $id, int $actor, ?string $expectedType = null): void
         $original = $type === 'REVERSAL' ? scalar('SELECT document_type FROM stock_documents WHERE id=?', [$doc['reverses_document_id']]) : null;
         $stocks = lock_stocks($lines);
         $requests = [];
-        foreach ($lines as $line) {
-            validate_posting_shape($type, $line);
+        foreach ($lines as $lineIndex => $line) {
+            $fieldPrefix = 'lines[' . $lineIndex . ']';
+            validate_posting_shape($type, $line, $fieldPrefix);
             if ($type === 'ISSUE' && $line['requisition_item_id']) {
-                $requests[] = validate_issuance($line, $doc);
+                $requests[] = validate_issuance($line, $doc, $fieldPrefix);
             }
             if ($type === 'RETURN') {
-                validate_original_issue($line, $doc);
+                validate_original_issue($line, $doc, $fieldPrefix);
             }
-            move_serials($line, $type, $original ?: null);
+            move_serials($line, $type, $original ?: null, $fieldPrefix);
             foreach (['from' => 'OUT','to' => 'IN'] as $side => $dir) {
                 if ($line[$side . '_warehouse_id']) {
-                    move_stock((int)$line['id'], $stocks[stock_key($line, $side)], $dir, $line['quantity']);
+                    move_stock((int)$line['id'], $stocks[stock_key($line, $side)], $dir, $line['quantity'], $fieldPrefix . '[quantity]');
                 }
             }
         }

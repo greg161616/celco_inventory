@@ -157,6 +157,9 @@ if (can('reports.view')) {
     page_link('modules/reports/workbooks.php', 'Monthly workbooks');
     dialog_link('modules/reports/forms.php','Blank paper forms');
 }
+if (can('stock.return')) {
+    page_link('modules/reports/mct-summary.php', 'Material Credit Ticket Summary');
+}
 echo '<div class="no-print"><form class="panel form-grid" method="get">';
 $choices = [];
 foreach ($definitions as $key => $definition) {

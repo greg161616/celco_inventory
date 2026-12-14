@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 final class InputError extends RuntimeException
 {
+    public function __construct(string $message, int $code = 0, ?Throwable $previous = null, public readonly ?string $field = null)
+    {
+        parent::__construct($message, $code, $previous);
+    }
 }
 function db(): PDO
 {
@@ -108,6 +112,61 @@ function friendly_error(Throwable $error): string
     error_log(get_class($error) . ' at ' . basename($error->getFile()) . ':' . $error->getLine() . ' code ' . $error->getCode());
     return 'The operation could not be completed. Refresh and try again.';
 }
+function submitted_form_values(array $input, string $prefix = ''): array
+{
+    $values = [];
+    foreach ($input as $key => $value) {
+        $key = (string)$key;
+        if (preg_match('/password|csrf|token|signature|version|action|^number$/i', $key)) {
+            continue;
+        }
+        $name = $prefix === '' ? $key : $prefix . '[' . $key . ']';
+        if (is_array($value)) {
+            $values += submitted_form_values($value, $name);
+        } elseif (is_scalar($value) || $value === null) {
+            $values[$name] = $value;
+        }
+    }
+    return $values;
+}
+function form_state_value(string $name, mixed $fallback = ''): mixed
+{
+    $value = $GLOBALS['form_state']['values'][$name] ?? $fallback;
+    return is_scalar($value) || $value === null ? $value : $fallback;
+}
+function form_state_group(string $prefix): array
+{
+    $result = [];
+    foreach (($GLOBALS['form_state']['values'] ?? []) as $name => $value) {
+        if (!is_string($name) || !preg_match('/^' . preg_quote($prefix, '/') . '\[([^\]]+)\](.*)$/', $name, $match)) {
+            continue;
+        }
+        $keys = [$match[1]];
+        preg_match_all('/\[([^\]]+)\]/', $match[2], $nested);
+        $keys = [...$keys,...$nested[1]];
+        $target =& $result;
+        foreach (array_slice($keys, 0, -1) as $key) {
+            if (!isset($target[$key]) || !is_array($target[$key])) {
+                $target[$key] = [];
+            }
+            $target =& $target[$key];
+        }
+        if ($keys) {
+            $target[end($keys)] = $value;
+        }
+        unset($target);
+    }
+    return $result;
+}
+function form_state_error(string $name): ?string
+{
+    $error = $GLOBALS['form_state']['errors'][$name] ?? null;
+    return is_string($error) ? $error : null;
+}
+function form_state_errors(): array
+{
+    return is_array($GLOBALS['form_state']['errors'] ?? null) ? $GLOBALS['form_state']['errors'] : [];
+}
 function app_exception(Throwable $error): void
 {
     $message = friendly_error($error);
@@ -122,7 +181,7 @@ function app_exception(Throwable $error): void
     http_response_code($status);
     echo '<main lang="en"><h1>Unable to complete request</h1><p>' . e($message) . '</p><a href="' . e(app_url()) . '">Return to workspace</a></main>';
 }
-function post_action(callable $work, string $path): void
+function post_action(callable $work, string $path, string|callable|null $errorPath = null): void
 {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         return;
@@ -133,8 +192,19 @@ function post_action(callable $work, string $path): void
         $_SESSION['flash'] = ['success','Changes saved.'];
         redirect_to(is_string($target) ? $target : $path);
     } catch (Throwable $error) {
-        $_SESSION['flash'] = ['danger',friendly_error($error)];
-        redirect_to($path);
+        $message = friendly_error($error);
+        $errors = $error instanceof InputError && $error->field !== null
+            ? [$error->field => $message]
+            : [];
+        $values = submitted_form_values($_POST);
+        if ($values || $errors) {
+            $_SESSION['form_state'] = ['values' => $values,'errors' => $errors];
+        } else {
+            unset($_SESSION['form_state']);
+        }
+        $_SESSION['flash'] = ['danger',$errors ? 'Correct the highlighted field and try again.' : $message];
+        $redirectPath = is_callable($errorPath) ? $errorPath($error) : $errorPath;
+        redirect_to($redirectPath ?? $path);
     }
 }
 function doc_number(string $kind): string

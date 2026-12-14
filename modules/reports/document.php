@@ -8,7 +8,7 @@ $user = require_user();
 $type = choice($_GET['type'] ?? '', ['REQUISITION','RECEIPT','ISSUE','RETURN','DISPOSAL']);
 $template = choice($_GET['template'] ?? '', array_keys(document_templates($type)));
 $id = id_value($_GET['id'] ?? null);
-$format = choice($_GET['format'] ?? 'print', ['prepare','print','pdf']);
+$format = choice($_GET['format'] ?? 'print', ['prepare','print','pdf','pdf-preview']);
 $base = 'modules/reports/document.php?' . http_build_query(compact('type','template','id'));
 $copy = string_value($_GET['copy'] ?? '', 32, false);
 $_SESSION['print_copies'] = array_filter($_SESSION['print_copies'] ?? [], fn($entry) => $entry['expires'] > time());

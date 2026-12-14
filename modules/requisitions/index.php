@@ -23,7 +23,7 @@ post_action(function () use ($base, $id, $actor) {
     ensure((bool)$id, 'Select a request.');
     request_transition($id, $action, $actor, $_POST);
     return $base . '?id=' . $id;
-}, $base . ($id ? '?id=' . $id : ''));
+}, $base . ($id ? '?id=' . $id : (isset($_GET['new']) ? '?new=1' : '')));
 layout_start('Material requisitions', 'requisitions');
 if ($r) {
     page_link($base, 'All requests');
@@ -74,8 +74,9 @@ if ($r) {
     table_html(['decided_at' => 'Time','username' => 'Reviewer','decision' => 'Decision','remarks' => 'Remarks'], rows('SELECT a.decided_at,u.username,a.decision,a.remarks FROM requisition_approvals a JOIN users u ON u.id=a.decided_by WHERE requisition_id=? ORDER BY a.id', [$id]));
 } elseif (isset($_GET['new'])) {
     require_permission('requisition.create');
+    $prefill = submitted_material_lines();
     page_link($base, 'All requests');
-    echo '<form class="panel" method="post" data-lines-form data-material-wizard data-requisition-form data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . submission_field('REQ') . '<p>Requester · ' . e($user['username']) . '</p><div class="form-grid">';
+    echo '<form class="panel" method="post" data-lines-form data-material-wizard data-requisition-form data-lines-prefill="' . e(json_encode($prefill)) . '"' . form_validation_data_attribute() . ' data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . submission_field('REQ') . '<p>Requester · ' . e($user['username']) . '</p><div class="form-grid">';
     if (can('users.manage')) {
         $options = array_column(rows("SELECT u.id,u.username FROM users u WHERE u.is_active=1 AND EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=u.role_id AND p.code='requisition.create') ORDER BY u.username"), 'username', 'id');
         field('requested_by', 'Requester', $actor, 'select', $options, true);
@@ -86,11 +87,12 @@ if ($r) {
     field('project_id', 'Project', '', 'select', options_for('projects'));
     field('purpose', 'Purpose', '', 'textarea', [], true);
     echo '</div><section data-material-picker><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';
-    material_checklist('REQUISITION');
-    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details hidden><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Requested material</legend><div class="form-grid">';
+    material_checklist('REQUISITION', array_column($prefill, 'material_id'));
+    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details hidden><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><button type="button" class="btn btn-outline-danger material-line-remove" data-remove-line aria-label="Remove material line" title="Remove material line">×</button><legend>Requested material</legend><div class="form-grid">';
     material_picker('lines[0][material_id]', 'REQUISITION');
     field('lines[0][quantity]', 'Requested quantity', '', 'text', [], true);
-    echo '<label class="field" data-installation-field hidden><span>Installee / installation name</span><input class="form-control" type="text" name="lines[0][installation_name]" maxlength="255"></label>';
+    $installationField = 'lines[0][installation_name]';
+    echo '<label class="field" data-installation-field hidden><span>Installee / installation name</span><input type="text"' . form_control_attributes($installationField) . ' maxlength="255" value="' . e(form_state_value($installationField)) . '">' . form_error_markup($installationField) . '</label>';
     field('lines[0][remarks]', 'Remarks');
     echo '</div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div></section><div data-material-save hidden>';
     button_action('create', 'Submit for approval');

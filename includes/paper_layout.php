@@ -100,12 +100,13 @@ function paper_pdf(array $form): string
 
 function paper_page(array $form, string $format): never
 {
-    if ($format === 'pdf') {
+    if ($format === 'pdf' || $format === 'pdf-preview') {
         ensure(count($form['rows']) * count($form['columns']) <= 4500, 'Narrow the selection for a PDF, or use browser printing.');
         $pdf = paper_pdf($form);
         $name = trim(preg_replace('/[^a-zA-Z0-9_-]+/', '-', $form['title'] . '-' . ($form['number'] ?? '')), '-');
         header('Content-Type: application/pdf');
-        header('Content-Disposition: attachment; filename="' . substr($name, 0, 105) . '.pdf"');
+        $disposition = $format === 'pdf-preview' ? 'inline' : 'attachment';
+        header('Content-Disposition: ' . $disposition . '; filename="' . substr($name, 0, 105) . '.pdf"');
         echo $pdf;
         exit;
     }

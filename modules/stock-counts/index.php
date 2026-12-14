@@ -23,7 +23,19 @@ post_action(function () use ($id, $base, $actor) {
         count_transition($id, $action, $actor);
     }
     return $base . '?id=' . $id . '&page=' . page_num();
-}, $base . ($id ? '?id=' . $id . '&page=' . page_num() : '?new=1'));
+}, $base . ($id ? '?id=' . $id . '&page=' . page_num() : '?new=1'), function (Throwable $error) use ($id, $base): string {
+    $page = page_num();
+    if ($id && $error instanceof InputError && preg_match('/^items\[(\d+)\]\[quantity\]$/', $error->field ?? '', $match)) {
+        $position = scalar(
+            'SELECT row_position FROM (SELECT i.id,ROW_NUMBER() OVER (ORDER BY m.name,i.stock_condition,i.id) row_position FROM stock_count_items i JOIN materials m ON m.id=i.material_id WHERE i.stock_count_id=?) ranked WHERE id=?',
+            [$id,(int)$match[1]]
+        );
+        if ($position !== false && $position !== null) {
+            $page = intdiv((int)$position - 1, 25) + 1;
+        }
+    }
+    return $base . ($id ? '?id=' . $id . '&page=' . $page : '?new=1');
+});
 layout_start($id ? 'Counting session' : (isset($_GET['new']) ? 'Start counting session' : 'Physical inventory'), 'stock-counts');
 if ($c) {
     page_link($base, 'Counting sessions');
@@ -34,7 +46,7 @@ if ($c) {
         echo '<p>Adjustment ' . e(scalar('SELECT document_no FROM stock_documents WHERE id=?', [$c['adjustment_document_id']])) . '</p>';
     }
     $form = $c['counted_by'] == $actor && $c['status'] === 'COUNTING' && can('stock_count.manage') && !isset($_GET['print']);
-    $lines = rows("SELECT i.*,m.name,m.is_serialized,u.code unit,(i.counted_qty-i.system_qty) variance,(SELECT GROUP_CONCAT(s.serial_number ORDER BY s.id SEPARATOR '\n') FROM material_serials s JOIN stock_count_item_serials x ON x.serial_id=s.id WHERE x.stock_count_item_id=i.id) serials FROM stock_count_items i JOIN materials m ON m.id=i.material_id JOIN units u ON u.id=m.unit_id WHERE stock_count_id=? ORDER BY m.name,i.stock_condition" . (isset($_GET['print']) ? '' : page_limit()), [$id]);
+    $lines = rows("SELECT i.*,m.name,m.is_serialized,u.code unit,(i.counted_qty-i.system_qty) variance,(SELECT GROUP_CONCAT(s.serial_number ORDER BY s.id SEPARATOR '\n') FROM material_serials s JOIN stock_count_item_serials x ON x.serial_id=s.id WHERE x.stock_count_item_id=i.id) serials FROM stock_count_items i JOIN materials m ON m.id=i.material_id JOIN units u ON u.id=m.unit_id WHERE stock_count_id=? ORDER BY m.name,i.stock_condition,i.id" . (isset($_GET['print']) ? '' : page_limit()), [$id]);
     $snapshot = json_decode((string)scalar("SELECT details FROM audit_logs WHERE action='COUNT_SNAPSHOT' AND entity_type='stock_counts' AND entity_id=? ORDER BY id DESC LIMIT 1", [$id]), true) ?? [];
     foreach ($lines as &$countLine) {
         $expected = $snapshot['expected_serials'][$countLine['id']] ?? [];

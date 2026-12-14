@@ -6,6 +6,7 @@
 /storage/logs/*
 /storage/exports/*
 /storage/uploads/*
+/storage/backups/
 /storage/workbooks/
 !/storage/**/.htaccess
 /tests/

@@ -2,6 +2,35 @@
   const materialRequests = new WeakMap();
   const reportFilterTimers = new WeakMap();
 
+  function fieldId(name) {
+    return 'field-' + name.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+  }
+
+  function clearFieldError(element) {
+    const field = element.closest('.field');
+    field?.querySelector('[data-field-error]')?.remove();
+    element.classList.remove('is-invalid');
+    element.removeAttribute('aria-invalid');
+    element.removeAttribute('aria-describedby');
+  }
+
+  function setFieldError(element, message) {
+    const field = element.closest('.field');
+    if (!field || !message) return;
+    const id = fieldId(element.name);
+    element.id = id;
+    element.classList.add('is-invalid');
+    element.setAttribute('aria-invalid', 'true');
+    element.setAttribute('aria-describedby', id + '-error');
+    const error = document.createElement('small');
+    error.id = id + '-error';
+    error.className = 'invalid-feedback d-block';
+    error.dataset.fieldError = '';
+    error.setAttribute('role', 'alert');
+    error.textContent = message;
+    field.append(error);
+  }
+
   function refreshMaterials(form, {delay = 0, page = null, trigger = null} = {}) {
     const previous = materialRequests.get(form);
     if (previous) {
@@ -118,6 +147,8 @@
     if (form.dataset.linesInitialized) return;
     const lines = form.querySelector('[data-lines]');
     const materialWizard = form.hasAttribute('data-material-wizard');
+    const returnWizard = form.hasAttribute('data-return-wizard');
+    const formErrors = JSON.parse(form.dataset.formErrors || '{}');
     let next = materialWizard ? 0 : 1;
     const template = lines.querySelector('[data-line]').cloneNode(true);
     const materialSelector = '[name$="[material_id]"]';
@@ -144,6 +175,12 @@
       const selected = materialChoices().filter(input => input.checked).length;
       const visible = form.querySelectorAll('[data-material-option]:not([hidden])').length;
       const proceed = materialPickerPanel?.querySelector('[data-material-proceed]');
+      if (returnWizard) {
+        materialCount.textContent = selected
+          ? selected + ' issued line' + (selected === 1 ? '' : 's') + ' selected.'
+          : visible ? 'Select one or more issued lines to return.' : 'No issued materials are available to return.';
+        return;
+      }
       if (requisitionSupplyType) {
         proceed.disabled = !requisitionSupplyType.value || selected === 0;
       }
@@ -229,14 +266,31 @@
       }
     }
 
-    function appendLine() {
+    function appendLine(formIndex = null) {
       const line = template.cloneNode(true);
-      line.querySelectorAll('[name]').forEach(el => { el.name = el.name.replace('[0]', '[' + next + ']'); });
-      next++;
+      const index = formIndex === null ? next : Number(formIndex);
+      line.querySelectorAll('[name]').forEach(el => {
+        el.name = el.name.replace('[0]', '[' + index + ']');
+        clearFieldError(el);
+        el.id = fieldId(el.name);
+        setFieldError(el, formErrors[el.name]);
+      });
+      const sourceWarehouse = form.elements.source_warehouse_id;
+      const lineSourceWarehouse = line.querySelector('[name$="[from_warehouse_id]"]');
+      if (sourceWarehouse && lineSourceWarehouse) lineSourceWarehouse.value = sourceWarehouse.value;
+      next = Math.max(next, index + 1);
       lines.append(line);
       filterMaterials(line);
       updateInstallationField(line);
       return line;
+    }
+
+    function updateMaterialLineRemoveButtons() {
+      if (!materialWizard) return;
+      const removeLastLine = !form.hasAttribute('data-edit-posted') || lines.children.length > 1;
+      lines.querySelectorAll('.material-line-remove').forEach(button => {
+        button.hidden = !removeLastLine || form.hasAttribute('data-request-linked');
+      });
     }
 
     form.dataset.linesInitialized = 'true';
@@ -244,6 +298,7 @@
     const addLineButton = form.querySelector('[data-add-line]');
     if (addLineButton) addLineButton.addEventListener('click', () => {
       const line = appendLine();
+      updateMaterialLineRemoveButtons();
       if (materialWizard) {
         line.dataset.materialExtraLine = '';
         line.querySelector('legend').textContent = 'Additional material line';
@@ -256,14 +311,39 @@
     });
     form.addEventListener('click', async event => {
       const remove = event.target.closest('[data-remove-line]');
-      if (remove && lines.children.length > 1) {
+      if (remove && (materialWizard || lines.children.length > 1)) {
         const line = remove.closest('[data-line]');
         const material = line.querySelector('[name$="[material_id]"]');
-        if (await window.CelcoUI.confirm('Remove this material line?', material.value ? material.selectedOptions[0].text : '', true, 'Remove line')) {
+        const canRemoveLast = !materialWizard || !form.hasAttribute('data-edit-posted');
+        const confirmed = materialWizard || await window.CelcoUI.confirm('Remove this material line?', material.value ? material.selectedOptions[0].text : '', true, 'Remove line');
+        if (confirmed && (lines.children.length > 1 || canRemoveLast)) {
+          const selectionKey = returnWizard
+            ? line.querySelector('[name$="[return_of_line_id]"]')?.value
+            : material.value;
           stockRequests.get(line)?.abort();
           line.remove();
+          if (materialWizard && selectionKey) {
+            const stillSelected = Array.from(lines.querySelectorAll('[data-line]')).some(remaining => {
+              const key = returnWizard
+                ? remaining.querySelector('[name$="[return_of_line_id]"]')?.value
+                : remaining.querySelector(materialSelector)?.value;
+              return key === selectionKey;
+            });
+            if (!stillSelected) {
+              const choice = materialChoices().find(input => input.value === selectionKey);
+              if (choice) choice.checked = false;
+            }
+            if (!lines.children.length && !form.hasAttribute('data-edit-posted') && !form.hasAttribute('data-request-linked')) {
+              materialDetailsPanel.hidden = true;
+              materialSavePanel.hidden = true;
+              materialPickerPanel.hidden = false;
+              materialPickerPanel.querySelector('[data-material-search]')?.focus();
+            }
+            updateMaterialCount();
+            updateMaterialLineRemoveButtons();
+          }
           form.dispatchEvent(new Event('input', {bubbles:true}));
-          form.querySelector('[data-add-line]').focus();
+          if (!materialWizard) form.querySelector('[data-add-line]')?.focus();
         }
       }
       const serial = event.target.closest('[data-add-serial]');
@@ -340,7 +420,7 @@
     prefill.forEach((item,index) => {
       let line;
       if (materialWizard) {
-        line = appendLine();
+        line = appendLine(item._form_index ?? null);
         if (form.hasAttribute('data-edit-posted') && !form.hasAttribute('data-request-linked')) line.dataset.materialExtraLine = '';
       } else {
         if (index) addLineButton.click();
@@ -358,6 +438,7 @@
         line.querySelector('legend').textContent = line.querySelector(materialSelector).selectedOptions[0].textContent;
       }
     });
+    updateMaterialLineRemoveButtons();
     if (materialWizard) {
       filterMaterialChoices();
       updateMaterialCount();
@@ -366,7 +447,9 @@
         if (!event.target.matches('[data-material-search]')) return;
         const query = event.target.value.trim().toLocaleLowerCase();
         form.querySelectorAll('[data-material-option]').forEach(option => {
-          option.hidden = !option.textContent.toLocaleLowerCase().includes(query);
+          const issue = option.closest('[data-issuance-group]');
+          const issueNumber = issue?.querySelector('[data-issuance-number]')?.textContent || '';
+          option.hidden = !(issueNumber + ' ' + option.textContent).toLocaleLowerCase().includes(query);
         });
       });
       materialPickerPanel.addEventListener('change', event => {
@@ -387,7 +470,18 @@
         next = 0;
         selected.forEach(input => {
           const line = appendLine();
-          line.querySelector(materialSelector).value = input.value;
+          const material = line.querySelector(materialSelector);
+          const selectedMaterialId = returnWizard ? input.dataset.returnMaterialId : input.value;
+          if (returnWizard) {
+            const option = new Option(input.dataset.materialLabel, selectedMaterialId);
+            option.dataset.unit = input.dataset.unit || '';
+            material.replaceChildren(material.options[0].cloneNode(true), option);
+            material.value = selectedMaterialId;
+            line.querySelector('[name$="[return_of_line_id]"]').value = input.dataset.returnLineId;
+            line.querySelector('[name$="[quantity]"]').value = input.dataset.returnQuantity;
+          } else {
+            material.value = selectedMaterialId;
+          }
           const requestLine = requestLinesByMaterial.get(input.value);
           if (requestLine) {
             const material = line.querySelector(materialSelector);
@@ -445,6 +539,7 @@
       for(const key of ['department_id','project_id']) form.elements[key].value=header[key] ?? '';
       if (materialWizard) {
         requestWarehouse = String(header.warehouse_id);
+        if (form.elements.source_warehouse_id) form.elements.source_warehouse_id.value = requestWarehouse;
         const allowed = new Set();
         requested.forEach(item => {
           const materialId = String(item.material_id);
@@ -480,6 +575,14 @@
       else window.CelcoUI.toast(error.message, 'danger');
     });
     form.addEventListener('change', event => {
+      if (event.target.matches('[name="source_warehouse_id"]')) {
+        for (const line of lines.querySelectorAll('[data-line]')) {
+          const sourceWarehouse = line.querySelector('[name$="[from_warehouse_id]"]');
+          if (sourceWarehouse) sourceWarehouse.value = event.target.value;
+          refreshStock(line);
+        }
+        return;
+      }
       if(event.target.matches('[name="warehouse_id"]')){
         lines.querySelectorAll('[name$="[to_warehouse_id]"]').forEach(field=>{field.value=event.target.value;});
         filterMaterialChoices();
@@ -515,6 +618,18 @@
     root.querySelectorAll('[data-lines-form]').forEach(initialize);
   }
 
+  document.addEventListener('input', event => {
+    if (event.target.matches('.field input,.field select,.field textarea')) clearFieldError(event.target);
+  });
+  document.addEventListener('change', event => {
+    if (event.target.matches('.field input,.field select,.field textarea')) clearFieldError(event.target);
+  });
+
   window.CelcoForms = Object.freeze({init, refreshMaterials});
   init();
+  const firstInvalid = document.querySelector('[aria-invalid="true"]');
+  if (firstInvalid) {
+    firstInvalid.focus({preventScroll: true});
+    firstInvalid.scrollIntoView({block: 'center'});
+  }
 })();

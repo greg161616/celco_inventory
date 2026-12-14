@@ -35,6 +35,8 @@ function layout_start(string $title, string $module = ''): void
     $navigation = module_nav();
     $flash = $_SESSION['flash'] ?? null;
     unset($_SESSION['flash']);
+    $GLOBALS['form_state'] = $_SESSION['form_state'] ?? ['values' => [],'errors' => []];
+    unset($_SESSION['form_state']);
     ?>
 <body class="workspace" data-base-url="<?= e(rtrim(app_url(''), '/')) ?>">
 <a class="skip-link" href="#main-content">Skip to content</a>

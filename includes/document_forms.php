@@ -93,7 +93,7 @@ function document_paper_template(string $template): array
                 $columns = ['item'=>'Stock No.','description'=>'Description','quantity'=>'Quantity','price'=>'Unit price','amount'=>'Amount'];
                 $widths = ['item'=>15,'description'=>40,'quantity'=>15,'price'=>15,'amount'=>15];
                 $signatures = ['Returned by','Received by','Posted by'];
-                $numberLabel = 'MrCT No.';
+                $numberLabel = 'MCT No.';
             }
             break;
     }

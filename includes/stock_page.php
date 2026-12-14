@@ -43,6 +43,10 @@ $id = id_value($_GET['id'] ?? null, false);
 $editVersion = $id && isset($_GET['edit']) ? draft_version($id) : null;
 $doc = $id ? row('SELECT d.*,u.username creator,p.username poster FROM stock_documents d JOIN users u ON u.id=d.created_by LEFT JOIN users p ON p.id=d.posted_by WHERE d.id=? AND d.document_type=?', [$id,$type]) : null;
 ensure(!$id || $doc, 'Document not found.');
+$errorPath = $base . ($id ? '&id=' . $id : (isset($_GET['new']) ? '&new=1' : ''));
+if ($id && $doc && can_edit_stock_document($doc, $actor) && in_array($_POST['action'] ?? '', ['edit','edit_posted','post'], true)) {
+    $errorPath = $base . '&id=' . $id . '&edit=1';
+}
 post_action(function () use ($base, $id, $doc, $actor, $type) {
     $action = $_POST['action'] ?? '';
     if ($action === 'edit' || $action === 'edit_posted') {
@@ -70,7 +74,7 @@ post_action(function () use ($base, $id, $doc, $actor, $type) {
         throw new InputError('Unknown action.');
     }
     return $base . '&id=' . $id;
-}, $base . ($id ? '&id=' . $id : (isset($_GET['new']) ? '&new=1' : '')));
+}, $base . ($id ? '&id=' . $id : (isset($_GET['new']) ? '&new=1' : '')), $errorPath);
 layout_start($typeLabels[$type], $module);
 $currencyLabel = currency_symbol(setting('currency', 'PHP'));
 $editing = $doc && isset($_GET['edit']);
@@ -166,12 +170,17 @@ if ($doc && !$editing) {
                 }
             }
         }unset($line);
+    } else {
+        $prefill = submitted_material_lines();
     }
-    $wh = options_for('warehouses', $editingPosted ? [...array_column($prefill, 'from_warehouse_id'), ...array_column($prefill, 'to_warehouse_id')] : []);
+    $wh = options_for('warehouses', $editing ? [...array_column($prefill, 'from_warehouse_id'), ...array_column($prefill, 'to_warehouse_id')] : []);
     $savedHeader = $editingPosted ? $doc : [];
     $requestLinkedDraft = $editing && $type === 'ISSUE' && $prefill
         && count(array_filter($prefill, static fn($line) => $line['requisition_item_id'] !== null)) === count($prefill);
-    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-material-wizard' . ($editingPosted ? ' data-edit-posted' : '') . ($requestLinkedDraft ? ' data-request-linked' : '') . ' data-request-id="' . e(!$editing && $type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e($editVersion) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2>';
+    $usesSourceWarehouse = in_array($type, ['ISSUE','TRANSFER','ADJUSTMENT','DISPOSAL'], true);
+    $sourceWarehouse = form_state_value('source_warehouse_id', $prefill[0]['from_warehouse_id'] ?? setting('default_warehouse'));
+    $returnWizard = $type === 'RETURN' && !$editing;
+    echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '"' . form_validation_data_attribute() . ' data-lines-form data-material-wizard' . ($editingPosted ? ' data-edit-posted' : '') . ($requestLinkedDraft ? ' data-request-linked' : '') . ($returnWizard ? ' data-return-wizard' : '') . ' data-request-id="' . e(!$editing && $type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e($editVersion) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2>';
     $detailsGridClass = $type === 'RECEIPT'
         ? ' receipt-details-grid'
         : ($type === 'ISSUE' ? ' issue-details-grid' : '');
@@ -196,6 +205,9 @@ if ($doc && !$editing) {
         field('recipient_employee_id', 'Returning employee', $doc['recipient_employee_id'] ?? '', 'select', options_for('employees', [$savedHeader['recipient_employee_id'] ?? null]), true);
         field('project_id', 'Project / work order', $doc['project_id'] ?? '', 'select', options_for('projects', [$savedHeader['project_id'] ?? null]));
     }
+    if ($usesSourceWarehouse) {
+        field('source_warehouse_id', 'Source warehouse', $sourceWarehouse, 'select', $wh, $type !== 'ADJUSTMENT');
+    }
     field('remarks', 'Purpose / inspection remarks', $doc['remarks'] ?? '', 'textarea', [], in_array($type, ['ISSUE','RETURN','ADJUSTMENT','DISPOSAL'], true));
     echo '</div>';
     if ($type === 'ISSUE') {
@@ -211,9 +223,53 @@ if ($doc && !$editing) {
         echo '</div></fieldset>';
     }
     $selectedMaterials = array_column($prefill, 'material_id');
-    echo '<section data-material-picker' . ($editing ? ' hidden' : '') . '><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';
-    material_checklist($type, $selectedMaterials);
-    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details' . ($editing ? '' : ' hidden') . '><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back' . ($requestLinkedDraft || $editingPosted ? ' hidden' : '') . '>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line><legend>Material line</legend><div class="form-grid">';
+    echo '<section data-material-picker' . ($editing || $prefill ? ' hidden' : '') . '><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';
+    if ($returnWizard) {
+        $returnableIssueLines = rows("SELECT issued.id,issued.material_id,issued.quantity-COALESCE(returned.quantity,0) remaining_quantity,
+                issue_doc.id issue_document_id,issue_doc.document_no,material.material_code,material.name,unit.code
+            FROM stock_document_lines issued
+            JOIN stock_documents issue_doc ON issue_doc.id=issued.document_id
+            JOIN materials material ON material.id=issued.material_id
+            JOIN units unit ON unit.id=material.unit_id
+            LEFT JOIN (
+                SELECT returned_line.return_of_line_id,SUM(returned_line.quantity) quantity
+                FROM stock_document_lines returned_line
+                JOIN stock_documents return_doc ON return_doc.id=returned_line.document_id
+                WHERE return_doc.document_type='RETURN' AND return_doc.status='POSTED'
+                  AND NOT EXISTS (SELECT 1 FROM stock_documents reversal
+                                  WHERE reversal.reverses_document_id=return_doc.id AND reversal.status='POSTED')
+                GROUP BY returned_line.return_of_line_id
+            ) returned ON returned.return_of_line_id=issued.id
+            WHERE issue_doc.document_type='ISSUE' AND issue_doc.status='POSTED'
+              AND issued.quantity>COALESCE(returned.quantity,0)
+              AND NOT EXISTS (SELECT 1 FROM stock_documents reversal
+                              WHERE reversal.reverses_document_id=issue_doc.id AND reversal.status='POSTED')
+            ORDER BY issue_doc.id DESC,issued.id");
+        echo '<div class="material-choice-list" data-material-choice-list>';
+        $currentIssueDocument = null;
+        $selectedReturnLines = array_map('strval', array_column($prefill, 'return_of_line_id'));
+        foreach ($returnableIssueLines as $issueLine) {
+            if ($currentIssueDocument !== $issueLine['issue_document_id']) {
+                if ($currentIssueDocument !== null) {
+                    echo '</div></section>';
+                }
+                $currentIssueDocument = $issueLine['issue_document_id'];
+                echo '<section class="return-issue-group" data-issuance-group><h3 data-issuance-number>Issuance ' . e($issueLine['document_no']) . '</h3><div class="return-issue-materials">';
+            }
+            $materialLabel = $issueLine['material_code'] . ' · ' . $issueLine['name'];
+            $checked = in_array((string)$issueLine['id'], $selectedReturnLines, true) ? ' checked' : '';
+            echo '<label class="material-choice-option" data-material-option><input type="checkbox" value="' . e($issueLine['id']) . '" data-material-choice data-return-line-id="' . e($issueLine['id']) . '" data-return-material-id="' . e($issueLine['material_id']) . '" data-return-quantity="' . e($issueLine['remaining_quantity']) . '" data-material-label="' . e($materialLabel) . '" data-unit="' . e($issueLine['code']) . '"' . $checked . '><span><strong>' . e($materialLabel) . '</strong><small>Available to return: ' . e($issueLine['remaining_quantity'] . ' ' . $issueLine['code']) . '</small></span></label>';
+        }
+        if ($currentIssueDocument !== null) {
+            echo '</div></section>';
+        }
+        echo '</div>';
+    } else {
+        material_checklist($type, $selectedMaterials);
+    }
+    echo '<p data-material-count role="status">Select one or more materials.</p><button type="button" class="btn btn-primary" data-material-proceed>Proceed to details</button></section><section data-material-details' . ($editing || $prefill ? '' : ' hidden') . '><h2>Material details</h2><button type="button" class="btn btn-outline-primary" data-material-back' . ($requestLinkedDraft || $editingPosted ? ' hidden' : '') . '>Change selected materials</button><div data-lines><fieldset class="panel" data-line data-material-wizard-line>';
+    if (!$requestLinkedDraft) echo '<button type="button" class="btn btn-outline-danger material-line-remove" data-remove-line aria-label="Remove material line" title="Remove material line">×</button>';
+    echo '<legend>Material line</legend><div class="form-grid">';
     if ($editingPosted) echo '<input type="hidden" name="lines[0][id]" value="">';
     material_picker('lines[0][material_id]', $type, $editingPosted);
     field('lines[0][quantity]', 'Quantity', '', 'text', [], true);
@@ -229,7 +285,7 @@ if ($doc && !$editing) {
         field('lines[0][direction]', 'Direction', '', 'select', ['IN' => 'Increase','OUT' => 'Decrease'], true);
     }
     if (in_array($type, ['ISSUE','TRANSFER','ADJUSTMENT','DISPOSAL'], true)) {
-        field('lines[0][from_warehouse_id]', 'Source warehouse', setting('default_warehouse'), 'select', $wh);
+        echo '<input type="hidden" name="lines[0][from_warehouse_id]" value="' . e($sourceWarehouse) . '">';
         field('lines[0][from_condition]', 'Source condition', $type === 'DISPOSAL' ? 'DAMAGED' : 'GOOD', 'select', $type === 'ISSUE' ? ['GOOD' => 'GOOD'] : $condition);
     }
     if ($type === 'RECEIPT') {
@@ -249,13 +305,12 @@ if ($doc && !$editing) {
         }
     }
     if ($type === 'RETURN') {
-        $opts = array_column(rows("SELECT l.id,CONCAT(d.document_no,' · ',m.name,' · ',l.quantity,' ',u.code) label FROM stock_document_lines l JOIN stock_documents d ON d.id=l.document_id JOIN materials m ON m.id=l.material_id JOIN units u ON u.id=m.unit_id WHERE d.document_type='ISSUE' AND d.status='POSTED' AND NOT EXISTS(SELECT 1 FROM stock_documents r WHERE r.reverses_document_id=d.id AND r.status='POSTED') ORDER BY d.id DESC"), 'label', 'id');
-        field('lines[0][return_of_line_id]', 'Original issue line', '', 'select', $opts, true);
+        echo '<input type="hidden" name="lines[0][return_of_line_id]" value="">';
     }
     field('lines[0][serials]', 'Serial numbers (one per line)', '', 'textarea');
     field('lines[0][remarks]', 'Line remarks');
     echo '</div><div data-serial-options></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line' . ($requestLinkedDraft ? ' hidden' : '') . '>Add another material line</button></section>';
-    echo '<div data-material-save' . ($editing ? '' : ' hidden') . '>';
+    echo '<div data-material-save' . ($editing || $prefill ? '' : ' hidden') . '>';
     if ($editingPosted) {
         button_action('edit_posted', 'Save posted changes', true, 'Update this transaction and its stock records.');
     } else {

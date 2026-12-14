@@ -10,14 +10,14 @@ function warehouse_watermark(int $warehouse): int
 function open_count(array $input, int $actor, string $number): int
 {
     return atomic(function () use ($input, $actor, $number) {
-        $w = active_ref('warehouses', $input['warehouse_id'] ?? null);
+        $w = active_ref('warehouses', $input['warehouse_id'] ?? null, true, null, 'warehouse_id');
         lock_rows('warehouses', [$w]);
         $old = row('SELECT id,counted_by FROM stock_counts WHERE count_no=?', [$number]);
         if ($old) {
             ensure($old['counted_by'] == $actor, 'Count number already used.');
             return (int)$old['id'];
         }
-        $id = insert_record('stock_counts', ['count_no' => $number,'warehouse_id' => $w,'counted_by' => $actor,'status' => 'COUNTING','count_date' => date_value($input['count_date'] ?? ''),'remarks' => string_value($input['remarks'] ?? '', 6000, false)]);
+        $id = insert_record('stock_counts', ['count_no' => $number,'warehouse_id' => $w,'counted_by' => $actor,'status' => 'COUNTING','count_date' => date_value($input['count_date'] ?? '', 'count_date'),'remarks' => string_value($input['remarks'] ?? '', 6000, false, 'remarks')]);
         $sql = "INSERT INTO stock_count_items(stock_count_id,material_id,stock_condition,system_qty)
               SELECT ?,m.id,?,COALESCE(s.quantity,0) FROM materials m LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition=? AND s.warehouse_id=?
               WHERE m.is_active=1 OR s.quantity>0";
@@ -39,20 +39,21 @@ function record_count_items(int $id, int $actor, array $values): void
         $count = row('SELECT counted_by,status FROM stock_counts WHERE id=? FOR UPDATE', [$id]);
         ensure($count && $count['counted_by'] == $actor && $count['status'] === 'COUNTING', 'Only the assigned counter may record an open count.');
         foreach ($values as $item => $input) {
+            $prefix = 'items[' . $item . ']';
             if (($input['quantity'] ?? '') === '') {
                 continue;
             }
             $line = row('SELECT i.id,i.material_id,i.system_qty,m.is_serialized FROM stock_count_items i JOIN materials m ON m.id=i.material_id WHERE i.id=? AND i.stock_count_id=?', [$item,$id]);
-            ensure((bool)$line, 'Invalid count line.');
-            $qty = decimal_value($input['quantity']);
-            $names = serial_names($input['serials'] ?? '');
-            ensure($line['is_serialized'] ? bccomp($qty, (string)count($names), 2) === 0 : !$names, 'Enter every observed serial for the counted quantity.');
+            ensure((bool)$line, 'Invalid count line.', $prefix . '[quantity]');
+            $qty = decimal_value($input['quantity'], 2, false, $prefix . '[quantity]');
+            $names = serial_names($input['serials'] ?? '', $prefix . '[serials]');
+            ensure($line['is_serialized'] ? bccomp($qty, (string)count($names), 2) === 0 : !$names, 'Enter every observed serial for the counted quantity.', $prefix . '[serials]');
             $needsRemark = bccomp($qty, $line['system_qty'], 2) !== 0;
             if ($line['is_serialized']) {
                 $expected = rows("SELECT s.serial_number FROM material_serials s JOIN stock_counts c ON c.warehouse_id=s.warehouse_id JOIN stock_count_items i ON i.stock_count_id=c.id AND i.material_id=s.material_id AND i.stock_condition=s.stock_condition WHERE i.id=? AND s.state='IN_STOCK'", [$item]);
                 $needsRemark = $needsRemark || (bool)array_diff(array_map('mb_strtolower', array_column($expected, 'serial_number')), array_map('mb_strtolower', $names));
             }
-            $remarks = string_value($input['remarks'] ?? '', 255, $needsRemark);
+            $remarks = string_value($input['remarks'] ?? '', 255, $needsRemark, $prefix . '[remarks]');
             run_sql('UPDATE stock_count_items SET counted_qty=?,remarks=? WHERE id=?', [$qty,$remarks,$item]);
             run_sql('DELETE FROM stock_count_item_serials WHERE stock_count_item_id=?', [$item]);
             foreach ($names as $name) {
@@ -60,7 +61,7 @@ function record_count_items(int $id, int $actor, array $values): void
                 if (!$sid) {
                     $sid = insert_record('material_serials', ['material_id' => $line['material_id'],'serial_number' => $name]);
                 }
-                ensure(!scalar('SELECT x.id FROM stock_count_item_serials x JOIN stock_count_items i ON i.id=x.stock_count_item_id WHERE i.stock_count_id=? AND x.serial_id=?', [$id,$sid]), 'Serial recorded on another count line.');
+                ensure(!scalar('SELECT x.id FROM stock_count_item_serials x JOIN stock_count_items i ON i.id=x.stock_count_item_id WHERE i.stock_count_id=? AND x.serial_id=?', [$id,$sid]), 'Serial recorded on another count line.', $prefix . '[serials]');
                 insert_record('stock_count_item_serials', ['stock_count_item_id' => $item,'serial_id' => $sid]);
             }
         }audit('COUNT_RECORD', 'stock_counts', $id);
@@ -85,7 +86,8 @@ function count_transition(int $id, string $action, int $actor): void
         }
         if ($action === 'submit') {
             ensure(can('stock_count.manage') && $actor == $c['counted_by'] && $c['status'] === 'COUNTING', 'Only the counter may submit an open count.');
-            ensure(!scalar('SELECT id FROM stock_count_items WHERE stock_count_id=? AND counted_qty IS NULL LIMIT 1', [$id]), 'Record every count line, including zero quantities.');
+            $missing = scalar('SELECT id FROM stock_count_items WHERE stock_count_id=? AND counted_qty IS NULL LIMIT 1', [$id]);
+            ensure(!$missing, 'Record every count line, including zero quantities.', 'items[' . $missing . '][quantity]');
             run_sql("UPDATE stock_counts SET status='REVIEWED' WHERE id=?", [$id]);
             audit('COUNT_SUBMIT', 'stock_counts', $id);
             notify_users(recipients('stock_count.approve'), 'COUNT_REVIEW', $c['count_no'] . ' awaits reconciliation.');

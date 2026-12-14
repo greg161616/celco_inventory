@@ -42,9 +42,7 @@ function render_stock_balance_view(string $formAction): void
             a.total_qty AS quantity, ROUND(price.unit_cost, 2) AS unit_cost,
             ROUND(a.total_qty * price.unit_cost, 2) AS total_cost,
             price.unit_cost AS recorded_cost, doc.document_no,
-            CASE WHEN doc.document_type = 'OPENING' THEN price.unit_cost ELSE price.original_unit_cost END AS original_cost,
-            CASE WHEN doc.document_type = 'RECEIPT' AND price.original_unit_cost IS NULL
-                 THEN ROUND(price.unit_cost * 1.12, 2) END AS estimated_cost"
+            CASE WHEN doc.document_type = 'OPENING' THEN price.unit_cost ELSE price.original_unit_cost END AS original_cost"
             . $source . " LEFT JOIN stock_document_lines price ON price.id = (
              SELECT l.id
              FROM stock_document_lines l JOIN stock_documents d ON d.id = l.document_id
@@ -60,8 +58,6 @@ function render_stock_balance_view(string $formAction): void
         return [$balances, $totals];
     });
 
-    echo '<p>On hand includes good, damaged, defective and scrap stock across all warehouses. '
-        . 'Unit cost comes from the most recently posted receipt or opening balance with a recorded cost.</p>';
     echo '<form method="get" action="' . e(app_url($formAction)) . '" class="panel form-grid" data-material-filters>';
     field('view', 'View', $view ?: 'balances', 'select', ['balances' => 'Material balances', 'costs' => 'Original unit costs'], true);
     field('q', 'Material code or name', $query, 'search');
@@ -80,10 +76,9 @@ function render_stock_balance_view(string $formAction): void
     $currency = ' (' . currency_symbol(setting('currency', 'PHP')) . ')';
     $materialColumns = ['material_code' => 'Material code', 'name' => 'Material'];
     if ($view === 'costs') {
-        echo '<section><h2>Original unit costs</h2><p>Receipt originals include VAT. Opening balances show the cost entered. '
-            . 'For older receipts without a saved original, the estimate assumes 12% VAT was removed. Check the invoice to confirm.</p>';
+        echo '<section><h2>Original unit costs</h2><p>Receipt originals include VAT. Opening balances show the cost entered.</p>';
         $columns = $materialColumns + ['unit' => 'Unit', 'document_no' => 'Source document', 'original_cost' => 'Original unit cost' . $currency,
-            'recorded_cost' => 'Recorded unit cost' . $currency, 'estimated_cost' => 'Estimated original' . $currency];
+            'recorded_cost' => 'Recorded unit cost' . $currency];
     } else {
         echo '<section class="balance-by-material"><h2>Material balances</h2>';
         $columns = $materialColumns + ['category' => 'Category', 'quantity' => 'Quantity', 'unit' => 'Unit',
