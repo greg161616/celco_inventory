@@ -26,6 +26,7 @@ if (!$types) {
 }
 $module = 'stock-transactions';
 $type = choice($_GET['type'] ?? $types[0], $allTypes);
+$referenceFields = STOCK_REFERENCE_FIELDS[$type] ?? [];
 $user = require_permission(DOCUMENT_PERMISSIONS[$type]);
 $actor = (int)$user['id'];
 $base = "modules/$module/index.php?type=$type";
@@ -89,8 +90,10 @@ if ($doc && !$editing) {
     }
     echo '</header><p>' . e($doc['display_status']) . ' · ' . e($doc['document_date']) . ' · Created by ' . e($doc['creator']) . '</p><p>' . nl2br(e($doc['remarks'])) . '</p>';
     $context = row('SELECT s.name Supplier,dep.name Department,e.full_name Employee,p.name Project FROM stock_documents d LEFT JOIN suppliers s ON s.id=d.supplier_id LEFT JOIN departments dep ON dep.id=d.department_id LEFT JOIN employees e ON e.id=d.recipient_employee_id LEFT JOIN projects p ON p.id=d.project_id WHERE d.id=?', [$id]);
-    if ($type === 'RECEIPT') {
-        $context += ['PO number' => $doc['po_number'], 'Sales invoice number' => $doc['sales_invoice_number']];
+    if ($referenceFields) {
+        foreach ($referenceFields as $key => $label) {
+            $context[$label] = $doc[$key];
+        }
     }
     $context += ['Reference' => $doc['external_reference'],'Posted by' => $doc['poster'],'Posted at' => $doc['posted_at']];
     foreach (array_filter($context, static fn ($value) => $value !== null && $value !== '') as $k => $v) {
@@ -116,6 +119,13 @@ if ($doc && !$editing) {
     echo '</div>';
     if ($reverse) {
         table_html(['document_no' => 'Reversal','posted_at' => 'Posted','remarks' => 'Reason'], [$reverse]);
+    }
+    if ($type === 'ISSUE') {
+        echo '<dl class="row row-cols-2 g-3 mt-1 mb-0">';
+        foreach ($referenceFields as $key => $label) {
+            echo '<div><dt>' . e($label) . '</dt><dd class="text-break mb-0">' . e($doc[$key] ?? '—') . '</dd></div>';
+        }
+        echo '</dl>';
     }
     echo '</article><form method="post" class="no-print">' . csrf_field();
     if ($doc['status'] === 'DRAFT') {
@@ -162,22 +172,44 @@ if ($doc && !$editing) {
     $requestLinkedDraft = $editing && $type === 'ISSUE' && $prefill
         && count(array_filter($prefill, static fn($line) => $line['requisition_item_id'] !== null)) === count($prefill);
     echo '<form method="post" class="panel" data-lines-prefill="' . e(json_encode($prefill)) . '" data-lines-form data-material-wizard' . ($editingPosted ? ' data-edit-posted' : '') . ($requestLinkedDraft ? ' data-request-linked' : '') . ' data-request-id="' . e(!$editing && $type === 'ISSUE' ? ($_GET['request'] ?? '') : '') . '" data-request-url="' . e(app_url('api/request.php')) . '" data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . ($editing ? '<input type="hidden" name="version" value="' . e($editVersion) . '">' : submission_field($type)) . '<h2>' . e(ucfirst(strtolower($type))) . ' details</h2>';
-    echo '<div class="form-grid' . ($type === 'RECEIPT' ? ' receipt-details-grid' : '') . '">';
+    $detailsGridClass = $type === 'RECEIPT'
+        ? ' receipt-details-grid'
+        : ($type === 'ISSUE' ? ' issue-details-grid' : '');
+    echo '<div class="form-grid' . $detailsGridClass . '">';
     field('document_date', 'Document date', $doc['document_date'] ?? date('Y-m-d'), 'date', [], true);
     field('external_reference', $type === 'RECEIPT' ? 'Delivery or other reference' : 'Delivery, PO or work reference', $doc['external_reference'] ?? '');
     if ($type === 'RECEIPT') {
-        field('po_number', 'PO number', $doc['po_number'] ?? '');
-        field('sales_invoice_number', 'Sales invoice number', $doc['sales_invoice_number'] ?? '');
+        foreach ($referenceFields as $key => $label) {
+            field($key, $label, $doc[$key] ?? '');
+        }
         field('supplier_id', 'Supplier', $doc['supplier_id'] ?? $recentReceipt['supplier_id'] ?? '', 'select', options_for('suppliers', [$savedHeader['supplier_id'] ?? null]));
         field('warehouse_id', 'Receiving warehouse', $receivingWarehouse, 'select', $wh, true);
     }
-    if (in_array($type, ['ISSUE','RETURN'], true)) {
+    if ($type === 'ISSUE') {
         field('department_id', 'Department', $doc['department_id'] ?? '', 'select', options_for('departments', [$savedHeader['department_id'] ?? null]), $type === 'ISSUE');
-        field('recipient_employee_id', $type === 'ISSUE' ? 'Receiving employee' : 'Returning employee', $doc['recipient_employee_id'] ?? '', 'select', options_for('employees', [$savedHeader['recipient_employee_id'] ?? null]), true);
+        field('project_id', 'Project / work order', $doc['project_id'] ?? '', 'select', options_for('projects', [$savedHeader['project_id'] ?? null]));
+        foreach ($referenceFields as $key => $label) {
+            field($key, $label, $doc[$key] ?? '');
+        }
+    } elseif ($type === 'RETURN') {
+        field('department_id', 'Department', $doc['department_id'] ?? '', 'select', options_for('departments', [$savedHeader['department_id'] ?? null]));
+        field('recipient_employee_id', 'Returning employee', $doc['recipient_employee_id'] ?? '', 'select', options_for('employees', [$savedHeader['recipient_employee_id'] ?? null]), true);
         field('project_id', 'Project / work order', $doc['project_id'] ?? '', 'select', options_for('projects', [$savedHeader['project_id'] ?? null]));
     }
     field('remarks', 'Purpose / inspection remarks', $doc['remarks'] ?? '', 'textarea', [], in_array($type, ['ISSUE','RETURN','ADJUSTMENT','DISPOSAL'], true));
     echo '</div>';
+    if ($type === 'ISSUE') {
+        echo '<fieldset class="mt-3"><legend>Slip signatories</legend>
+            <p>Choose the employees whose names will appear on the slip. Leave Issued by or Approved by blank to use the recorded posting or approval.</p><div class="form-grid">';
+        field('recipient_employee_id', 'Received by', $doc['recipient_employee_id'] ?? '', 'select', options_for('employees', [$savedHeader['recipient_employee_id'] ?? null]), true);
+        $activeEmployees = options_for('employees');
+        foreach (ISSUE_SIGNATORY_FIELDS as $key => $label) {
+            $selected = $doc[$key] ?? null;
+            $options = $selected !== null && !isset($activeEmployees[$selected]) ? options_for('employees', [$selected]) : $activeEmployees;
+            field($key, $label, $selected, 'select', $options);
+        }
+        echo '</div></fieldset>';
+    }
     $selectedMaterials = array_column($prefill, 'material_id');
     echo '<section data-material-picker' . ($editing ? ' hidden' : '') . '><h2>Select materials</h2><label class="field"><span>Find material</span><input class="form-control" type="search" data-material-search placeholder="Search materials"></label>';
     material_checklist($type, $selectedMaterials);
@@ -222,7 +254,8 @@ if ($doc && !$editing) {
     }
     field('lines[0][serials]', 'Serial numbers (one per line)', '', 'textarea');
     field('lines[0][remarks]', 'Line remarks');
-    echo '</div><div data-serial-options></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line' . ($requestLinkedDraft ? ' hidden' : '') . '>Add another material line</button></section><div data-material-save' . ($editing ? '' : ' hidden') . '>';
+    echo '</div><div data-serial-options></div><button type="button" class="btn btn-light" data-remove-line>Remove line</button></fieldset></div><button type="button" class="btn btn-outline-primary" data-add-line' . ($requestLinkedDraft ? ' hidden' : '') . '>Add another material line</button></section>';
+    echo '<div data-material-save' . ($editing ? '' : ' hidden') . '>';
     if ($editingPosted) {
         button_action('edit_posted', 'Save posted changes', true, 'Update this transaction and its stock records.');
     } else {
@@ -245,17 +278,14 @@ if ($doc && !$editing) {
     echo '<form class="panel" method="get"><input type="hidden" name="type" value="' . e($type) . '">';
     field('q', 'Find document or reference', $_GET['q'] ?? '');
     echo '<button class="btn btn-light">Search</button></form>';
-    $q = '%' . string_value($_GET['q'] ?? '', $type === 'RECEIPT' ? 120 : 100, false) . '%';
-    $searchFields = ['document_no', 'external_reference'];
-    if ($type === 'RECEIPT') {
-        $searchFields[] = 'po_number';
-        $searchFields[] = 'sales_invoice_number';
-    }
+    $q = '%' . string_value($_GET['q'] ?? '', $referenceFields ? 120 : 100, false) . '%';
+    $searchFields = ['document_no', 'external_reference', ...array_keys($referenceFields)];
     $args = [$type, ...array_fill(0, count($searchFields), $q)];
     $where = ' WHERE document_type=? AND (' . implode(' LIKE ? OR ', $searchFields) . ' LIKE ?)';
     table_html(
-        ['document_no' => 'Document','document_date' => 'Date','display_status' => 'Status','external_reference' => 'Reference'],
-        rows("SELECT id,created_by,document_type,document_no,document_date,status,external_reference,
+        ['document_no' => 'Document','document_date' => 'Date','display_status' => 'Status','external_reference' => 'Reference']
+            + ($type === 'ISSUE' ? $referenceFields : []),
+        rows('SELECT id,created_by,document_type,document_date,status,' . implode(',', $searchFields) . ",
             CASE WHEN EXISTS (SELECT 1 FROM stock_documents r WHERE r.reverses_document_id=stock_documents.id AND r.status='POSTED')
                  THEN 'REVERSED' ELSE status END AS display_status FROM stock_documents $where ORDER BY id DESC" . page_limit(),$args),
         function ($r) use ($base, $actor) {

@@ -1,0 +1,6 @@
+ALTER TABLE employees
+    ADD COLUMN first_name VARCHAR(150) NULL,
+    ADD COLUMN last_name VARCHAR(150) NULL,
+    ADD COLUMN mi VARCHAR(20) NULL,
+    ADD COLUMN extension VARCHAR(30) NULL,
+    ADD COLUMN position VARCHAR(150) NULL;

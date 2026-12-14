@@ -70,6 +70,10 @@ if ($module === 'materials' && !$id && !$edit && ($_GET['tab'] ?? '') === 'balan
 }
 $record = $id ? row("SELECT * FROM $module WHERE id=?", [$id]) : $workbookDefaults;
 ensure(!$id || (bool)$record, 'Record not found.');
+if ($module === 'employees' && isset($record['first_name'])) {
+    $fields = ['employee_no' => $fields['employee_no']] + employee_name_fields() + $fields;
+    unset($fields['full_name']);
+}
 layout_start($edit ? ($id ? 'Edit ' : 'Add ') . $singular : ($id ? ucfirst($singular) . ' details' : $title), $module);
 if ($edit) {
     echo '<form method="post" class="panel' . ($module === 'materials' ? ' material-entry-sheet' : '') . '">' . csrf_field();
@@ -136,6 +140,9 @@ if ($edit) {
                 dialog_link('modules/materials/import.php', 'Import Excel');
             }
             page_link('modules/materials/export.php', 'Export Excel');
+        }
+        if ($module === 'employees' && $manage) {
+            dialog_link('modules/employees/import.php', 'Import Excel');
         }
         if ($manage) {
             dialog_link($base . '?edit=1', $module === 'materials' ? 'Add material' : 'Add record', 'btn btn-primary');

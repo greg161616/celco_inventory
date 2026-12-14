@@ -2,6 +2,15 @@
 
 declare(strict_types=1);
 const CONDITIONS = ['GOOD','DAMAGED','DEFECTIVE','SCRAP'];
+const STOCK_REFERENCE_FIELDS = [
+    'RECEIPT' => ['po_number' => 'PO number', 'sales_invoice_number' => 'Sales invoice number'],
+    'ISSUE' => ['issuance_number' => 'Issuance number', 'entity_number' => 'Entity number'],
+];
+const ISSUE_SIGNATORY_FIELDS = [
+    'issued_by_employee_id' => 'Issued by',
+    'approved_by_employee_id' => 'Approved by',
+    'checked_by_employee_id' => 'Checked by (office slip)',
+];
 const DOCUMENT_PERMISSIONS = ['OPENING' => 'stock.adjust','RECEIPT' => 'stock.receive','ISSUE' => 'stock.issue','RETURN' => 'stock.return','TRANSFER' => 'stock.transfer','ADJUSTMENT' => 'stock.adjust','DISPOSAL' => 'stock.dispose','REVERSAL' => 'stock.reverse'];
 function submission_field(string $kind): string
 {
@@ -136,10 +145,15 @@ function save_document(string $type, array $header, array $lines, int $actor, st
             ensure(!$dep || $dep == $department, 'Project belongs to another department.');
         }
         $data = ['document_no' => string_value($number, 50),'document_type' => $type,'document_date' => date_value($header['document_date'] ?? ''),'created_by' => $actor,'supplier_id' => active_ref('suppliers', $header['supplier_id'] ?? null, false, $original['supplier_id'] ?? null),'recipient_employee_id' => $employee,'department_id' => $department,'project_id' => $project,'external_reference' => string_value($header['external_reference'] ?? '', 100, false),'remarks' => string_value($header['remarks'] ?? '', 6000, in_array($type, ['RETURN','DISPOSAL','ISSUE','ADJUSTMENT'], true))];
-        if ($type === 'RECEIPT') {
-            foreach (['po_number', 'sales_invoice_number'] as $field) {
+        foreach (array_keys(STOCK_REFERENCE_FIELDS[$type] ?? []) as $field) {
+            if (array_key_exists($field, $header)) {
+                $data[$field] = string_value($header[$field], 120, false);
+            }
+        }
+        if ($type === 'ISSUE') {
+            foreach (array_keys(ISSUE_SIGNATORY_FIELDS) as $field) {
                 if (array_key_exists($field, $header)) {
-                    $data[$field] = string_value($header[$field], 120, false);
+                    $data[$field] = active_ref('employees', $header[$field], false, $before[0][$field] ?? null);
                 }
             }
         }

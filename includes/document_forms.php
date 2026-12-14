@@ -101,6 +101,7 @@ function document_paper_template(string $template): array
         'title'=>DOCUMENT_PAPER_TITLES[$template], 'form_key'=>$template, 'number_label'=>$numberLabel, 'number'=>'',
         'meta'=>array_fill_keys($meta,''), 'columns'=>$columns, 'widths'=>$widths, 'rows'=>[], 'total'=>'',
         'footer_fields'=>array_fill_keys($footer,''), 'signatures'=>array_fill_keys($signatures,''), 'note'=>$note,
+        'bottom_fields'=>in_array($template, ['charge','office-issue'], true) ? array_fill_keys(STOCK_REFERENCE_FIELDS['ISSUE'], '') : [],
         'min_rows'=>$template === 'receiving' ? 10 : 19, 'landscape'=>$template === 'receiving',
         'supplement'=>$supplement, 'line_fields'=>$lineFields, 'manual_entries'=>5,
     ];
@@ -162,6 +163,19 @@ function paper_number(string $decimal, int $minScale = 0): string
     return $whole . ($fraction === '' ? '' : '.' . $fraction);
 }
 
+function requisition_approver_names(array $requestIds): string
+{
+    if (!$requestIds) return '';
+    $placeholders = implode(',', array_fill(0, count($requestIds), '?'));
+    $approvers = rows("SELECT DISTINCT COALESCE(NULLIF(e.full_name,''),u.username) AS name
+        FROM requisition_approvals a JOIN users u ON u.id=a.decided_by
+        LEFT JOIN employees e ON e.id=u.employee_id
+        WHERE a.id IN (SELECT MAX(id) FROM requisition_approvals
+            WHERE decision='APPROVED' AND requisition_id IN ($placeholders) GROUP BY requisition_id)
+        ORDER BY name", $requestIds);
+    return implode(', ', array_column($approvers, 'name'));
+}
+
 function document_form(string $type, int $id, string $template, array $extras = []): array
 {
     $titles = document_templates($type);
@@ -184,24 +198,26 @@ function document_form(string $type, int $id, string $template, array $extras = 
             FROM requisition_items i JOIN materials m ON m.id=i.material_id JOIN units u ON u.id=m.unit_id
             WHERE i.requisition_id=? ORDER BY i.id', [$id]);
         $requested = scalar('SELECT COALESCE(e.full_name,u.username) FROM users u LEFT JOIN employees e ON e.id=u.employee_id WHERE u.id=?', [$doc['requested_by']]);
-        $approved = scalar("SELECT COALESCE(e.full_name,u.username) FROM requisition_approvals a JOIN users u ON u.id=a.decided_by LEFT JOIN employees e ON e.id=u.employee_id
-            WHERE a.requisition_id=? AND a.decision='APPROVED' ORDER BY a.id DESC LIMIT 1", [$id]);
         $issued = rows("SELECT DISTINCT COALESCE(e.full_name,u.username) issuer FROM requisition_items i
             JOIN stock_document_lines l ON l.requisition_item_id=i.id JOIN stock_documents d ON d.id=l.document_id
             JOIN users u ON u.id=d.posted_by LEFT JOIN employees e ON e.id=u.employee_id
             WHERE i.requisition_id=? AND d.status='POSTED' AND d.document_type='ISSUE'
               AND NOT EXISTS(SELECT 1 FROM stock_documents rev WHERE rev.reverses_document_id=d.id AND rev.status='POSTED')", [$id]);
         $form['signatures']['Requested by'] = $requested;
-        $form['signatures']['Approved by'] = $approved ?: '';
+        $form['signatures']['Approved by'] = requisition_approver_names([$id]);
         if ($template === 'mrs') $form['signatures']['Issued by'] = implode(', ',array_column($issued,'issuer'));
     } else {
         require_permission(DOCUMENT_PERMISSIONS[$type]);
         $doc = row("SELECT d.*,sp.name supplier,sp.address supplier_address,dep.name department,emp.full_name recipient,
             pj.name project,pj.project_code,COALESCE(ec.full_name,c.username) creator,COALESCE(ep.full_name,p.username) poster,
-            COALESCE(ea.full_name,a.username) approver,rev.document_no reversal
+            COALESCE(ea.full_name,a.username) approver,rev.document_no reversal,
+            issuer.full_name issue_issuer, authorizer.full_name issue_approver, checker.full_name issue_checker
             FROM stock_documents d JOIN users c ON c.id=d.created_by LEFT JOIN employees ec ON ec.id=c.employee_id
             LEFT JOIN users p ON p.id=d.posted_by LEFT JOIN employees ep ON ep.id=p.employee_id
             LEFT JOIN users a ON a.id=d.approved_by LEFT JOIN employees ea ON ea.id=a.employee_id
+            LEFT JOIN employees issuer ON issuer.id=d.issued_by_employee_id
+            LEFT JOIN employees authorizer ON authorizer.id=d.approved_by_employee_id
+            LEFT JOIN employees checker ON checker.id=d.checked_by_employee_id
             LEFT JOIN suppliers sp ON sp.id=d.supplier_id LEFT JOIN departments dep ON dep.id=d.department_id
             LEFT JOIN employees emp ON emp.id=d.recipient_employee_id LEFT JOIN projects pj ON pj.id=d.project_id
             LEFT JOIN stock_documents rev ON rev.reverses_document_id=d.id AND rev.status='POSTED'
@@ -211,7 +227,7 @@ function document_form(string $type, int $id, string $template, array $extras = 
         $form['status'] = $doc['reversal'] ? 'REVERSED' : $doc['status'];
         $form['back'] = "modules/stock-transactions/index.php?type=$type&id=$id";
         $lines = rows("SELECT l.id,m.material_code,m.name,u.code unit,l.quantity,l.unit_cost,l.remarks,
-            w1.name source,w2.name destination,l.from_condition,l.to_condition,r.request_no,r.created_at requested_at,
+            w1.name source,w2.name destination,l.from_condition,l.to_condition,r.id requisition_id,r.request_no,r.created_at requested_at,
             original.document_no issue_no FROM stock_document_lines l JOIN materials m ON m.id=l.material_id JOIN units u ON u.id=m.unit_id
             LEFT JOIN warehouses w1 ON w1.id=l.from_warehouse_id LEFT JOIN warehouses w2 ON w2.id=l.to_warehouse_id
             LEFT JOIN requisition_items ri ON ri.id=l.requisition_item_id LEFT JOIN requisitions r ON r.id=ri.requisition_id
@@ -235,15 +251,12 @@ function document_form(string $type, int $id, string $template, array $extras = 
             case 'charge':
                 $form['meta']['Requesting department'] = $doc['department'];
                 $form['meta']['Purpose'] = $doc['remarks'];
-                $form['signatures'] = ['Received by'=>$doc['recipient'],'Issued by'=>$doc['poster'],'Approved by'=>$doc['approver']];
                 break;
             case 'office-issue':
                 $dates = array_unique(array_map(static fn($date) => substr($date,0,10),array_filter(array_column($lines,'requested_at'))));
                 $form['meta'] = ['Department'=>$doc['department'], 'Date requested'=>implode(', ',$dates),
                     'Purpose'=>$doc['remarks'], 'Date issued'=>$doc['document_date']];
-                $form['signatures']['Issued by'] = $doc['poster'];
-                $form['signatures']['Approved by'] = $doc['approver'];
-                $form['signatures']['Received by'] = $doc['recipient'];
+                $form['signatures']['Checked by'] = $doc['issue_checker'] ?? '';
                 break;
             case 'credit':
             case 'salvage':
@@ -253,6 +266,17 @@ function document_form(string $type, int $id, string $template, array $extras = 
                 }
                 if ($doc['remarks']) $form['meta']['Reason / remarks'] = $doc['remarks'];
                 break;
+        }
+        if ($type === 'ISSUE') {
+            $requestIds = array_unique(array_filter(array_column($lines, 'requisition_id')));
+            $approvedBy = $doc['issue_approver'] ?? $doc['approver'] ?? requisition_approver_names($requestIds);
+            $form['signatures']['Received by'] = $doc['recipient'];
+            $form['signatures']['Issued by'] = $doc['issue_issuer'] ?? $doc['poster']
+                ?? ($doc['status'] === 'CANCELLED' ? 'Cancelled before issuance' : 'Pending posting');
+            $form['signatures']['Approved by'] = $approvedBy === '' ? 'No approval recorded' : $approvedBy;
+            foreach (STOCK_REFERENCE_FIELDS['ISSUE'] as $key => $label) {
+                $form['bottom_fields'][$label] = $doc[$key] ?? '';
+            }
         }
         if ($doc['external_reference']) $form['meta']['External reference'] = $doc['external_reference'];
         if ($doc['project']) $form['meta']['Project / work order'] = $doc['project_code'] . ' · ' . $doc['project'];

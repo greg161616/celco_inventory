@@ -122,7 +122,7 @@
             if (saving && error) throw Error(error.textContent.trim());
             const success = main.querySelector('[data-flash="success"]');
             if (saving && success) changed = true;
-            if (saving && success && action === 'confirm' && url.pathname.endsWith('/materials/import.php')) {
+            if (saving && success && action === 'confirm' && /\/(materials|employees)\/import\.php$/.test(url.pathname)) {
                 title.textContent = 'Import complete';
                 content.replaceChildren(document.importNode(success, true));
                 dirty = false;

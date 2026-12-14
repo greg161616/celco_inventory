@@ -3,6 +3,16 @@
 declare(strict_types=1);
 const MATERIAL_SUPPLY_TYPES = ['Office Supplies / Spareparts', 'Field Materials'];
 
+function employee_name_fields(): array
+{
+    return [
+        'first_name' => ['First Name', 'text', 150],
+        'last_name' => ['Last Name', 'text', 150],
+        'mi' => ['MI', 'text', 20, false],
+        'extension' => ['Extension', 'text', 30, false],
+    ];
+}
+
 // Field definitions are also the allowlist for identifiers used in generated SQL.
 function catalogs(): array
 {
@@ -13,14 +23,19 @@ function catalogs(): array
         'suppliers' => ['supplier_code' => ['Supplier code','text',40],'name' => ['Supplier name','text',150],'contact_person' => ['Contact person','text',120,false],'phone' => ['Phone','text',40,false],'email' => ['Email','email',190,false],'address' => ['Address','memo',2000,false],'is_active' => ['Active','bool',1]],
         'warehouses' => ['code' => ['Warehouse code','text',40],'name' => ['Warehouse name','text',150],'location' => ['Location','text',255,false],'is_active' => ['Active','bool',1]],
         'departments' => ['code' => ['Department code','text',30],'name' => ['Department name','text',150],'is_active' => ['Active','bool',1]],
-        'employees' => ['employee_no' => ['Employee number','text',40],'full_name' => ['Full name','text',150],'department_id' => ['Department','ref','departments'],'is_active' => ['Active','bool',1]],
+        'employees' => ['employee_no' => ['Employee number','text',40],'full_name' => ['Full name','text',150],'position' => ['Position','text',150,false],'department_id' => ['Department','ref','departments'],'is_active' => ['Active','bool',1]],
         'projects' => ['project_code' => ['Project code','text',50],'name' => ['Project name','text',150],'department_id' => ['Department','ref','departments',false],'status' => ['Status','enum',['PLANNED','ACTIVE','COMPLETED','CANCELLED']],'start_date' => ['Start date','date',0,false],'end_date' => ['End date','date',0,false]]
     ];
 }
 function catalog_data(string $table, array $input): array
 {
     $data = [];
-    foreach (catalogs()[$table] as $key => $def) {
+    $fields = catalogs()[$table];
+    if ($table === 'employees' && array_key_exists('first_name', $input)) {
+        $fields = employee_name_fields() + $fields;
+        unset($fields['full_name']);
+    }
+    foreach ($fields as $key => $def) {
         // Older workbooks omit this field. Keep the saved type on updates and use the database default on inserts.
         if ($key === 'supply_type' && !array_key_exists($key, $input)) {
             continue;
@@ -36,6 +51,10 @@ function catalog_data(string $table, array $input): array
         if ($type === 'email' && $data[$key]) {
             ensure((bool)filter_var($data[$key], FILTER_VALIDATE_EMAIL), 'Enter a valid email address.');
         }
+    }
+    if (isset($data['first_name'])) {
+        $parts = [$data['first_name'], $data['mi'], $data['last_name'], $data['extension']];
+        $data['full_name'] = string_value(implode(' ', array_filter($parts, static fn ($part) => $part !== null)), 150);
     }
     if ($table === 'projects') {
         ensure(!$data['start_date'] || !$data['end_date'] || $data['end_date'] >= $data['start_date'], 'End date must follow the start date.');

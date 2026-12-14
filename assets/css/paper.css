@@ -19,6 +19,7 @@ body { margin: 0; color: #161616; font: 9pt/1.32 "DejaVu Sans", Arial, sans-seri
 .document-note { font-size: 8pt; margin: 7pt 0; }
 .signatures { margin-top: 15pt; } .signatures td { vertical-align: top; padding: 0 6pt; font-size: 8pt; }
 .signature-line { text-align: center; border-top: .65pt solid #303030; margin-top: 21pt; padding-top: 3pt; }
+.paper-references { page-break-inside: avoid; }
 .paper-receiving { line-height: 1.2; }
 .paper-receiving .paper-fields td, .paper-receiving .ruled td { padding: 2pt 4pt; }
 .paper-receiving .ruled .write-row td { padding: 1pt 4pt; }
@@ -41,8 +42,9 @@ body { margin: 0; color: #161616; font: 9pt/1.32 "DejaVu Sans", Arial, sans-seri
     .paper-table-scroll { overflow-x: auto; }
     .paper-table-scroll:focus-visible { outline: 2px solid #0057b8; outline-offset: 2px; }
     .paper-table-scroll .ruled { min-width: calc(var(--paper-columns) * 5.5rem); }
-    .paper-fields, .paper-fields tbody, .paper-fields tr, .paper-fields td { display: block; }
-    .paper-fields td { box-sizing: border-box; width: 100%; }
+    .paper-fields:not(.paper-references), .paper-fields:not(.paper-references) tbody,
+    .paper-fields:not(.paper-references) tr, .paper-fields:not(.paper-references) td { display: block; }
+    .paper-fields:not(.paper-references) td { box-sizing: border-box; width: 100%; }
 }
 @media print { .paper-tools { display: none; } .preview main { margin: 0; padding: 0; } }
 

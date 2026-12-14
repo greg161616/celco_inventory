@@ -49,7 +49,7 @@ function paper_html(array $form, bool $preview = false): string
         <?php endif; ?>
         </tbody></table>
         <?php if ($preview): ?></div><?php endif; ?>
-        <?php paper_fields($form['footer_fields'] ?? []); ?>
+        <?php paper_fields($form['footer_fields'] ?? [], $form['bottom_fields'] ?? []); ?>
         <?php if (!empty($form['note'])): ?><p class="document-note"><?= nl2br(e($form['note'])) ?></p><?php endif; ?>
         <?php if (!empty($form['signatures'])): ?><table class="signatures"><tr>
             <?php foreach ($form['signatures'] as $role => $name): ?><td><b><?= e($role) ?></b><div class="signature-line"><?= e($name) ?>&nbsp;</div></td><?php endforeach; ?>
@@ -59,11 +59,13 @@ function paper_html(array $form, bool $preview = false): string
     return (string)ob_get_clean();
 }
 
-function paper_fields(array $fields): void
+function paper_fields(array $fields, array $bottomRow = []): void
 {
-    if (!$fields) return;
-    echo '<table class="paper-fields">';
-    foreach (array_chunk($fields, 2, true) as $pair) {
+    $rows = array_chunk($fields, 2, true);
+    if ($bottomRow) $rows[] = $bottomRow;
+    if (!$rows) return;
+    echo '<table class="paper-fields' . ($bottomRow ? ' paper-references' : '') . '">';
+    foreach ($rows as $pair) {
         echo '<tr>';
         foreach ($pair as $key => $value) {
             echo '<td' . (count($pair) === 1 ? ' colspan="2"' : '') . '><b>' . e($key) . '</b> ' . nl2br(e($value)) . '</td>';
