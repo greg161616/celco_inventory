@@ -1,6 +1,21 @@
 <?php
 declare(strict_types=1);
 
+function layout_feedback(): void
+{
+    ?>
+<dialog class="feedback-dialog" id="feedback-dialog" aria-labelledby="feedback-title" aria-describedby="feedback-message">
+    <form method="dialog">
+        <span class="feedback-icon" aria-hidden="true"></span>
+        <h2 id="feedback-title"></h2>
+        <p id="feedback-message"></p>
+        <button type="submit" autofocus>OK</button>
+    </form>
+</dialog>
+<script defer src="<?= e(app_url('assets/js/feedback.js?v=' . filemtime(APP_ROOT . '/assets/js/feedback.js'))) ?>"></script>
+    <?php
+}
+
 function layout_scripts(): void
 {
     $scripts = [
@@ -9,9 +24,9 @@ function layout_scripts(): void
         'lib/datatables.net/js/dataTables.min.js',
         'lib/datatables.net-bs5/js/dataTables.bootstrap5.min.js',
         'lib/chart.js/dist/chart.umd.js',
-        'js/app.js',
+        'js/app.js?v=' . filemtime(APP_ROOT . '/assets/js/app.js'),
         'js/forms.js?v=' . filemtime(APP_ROOT . '/assets/js/forms.js'),
-        'js/dialogs.js',
+        'js/dialogs.js?v=' . filemtime(APP_ROOT . '/assets/js/dialogs.js'),
     ];
     foreach ($scripts as $script): ?>
         <script src="<?= e(app_url('assets/' . $script)) ?>" defer></script>
@@ -44,5 +59,6 @@ function layout_end(): void
     </form>
 </dialog>
     <?php
+    layout_feedback();
     layout_scripts();
 }

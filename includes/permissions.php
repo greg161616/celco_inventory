@@ -43,7 +43,7 @@ function can_any(array $permissions): bool
 }
 function deny(): never
 {
-    if (is_api()) {
+    if (is_api() || is_ajax()) {
         json_response(false, 'Access denied.', null, 403);
     }
     http_response_code(403);
@@ -57,8 +57,8 @@ function require_user(): array
         clear_session();
     }
     if (!$user = current_user()) {
-        if (is_api()) {
-            json_response(false, 'Sign in to continue.', null, 401);
+        if (is_api() || is_ajax()) {
+            json_response(false, 'Your session has ended. Sign in to continue.', ['url' => app_url('auth/login.php')], 401);
         }
         redirect_to('auth/login.php');
     }

@@ -275,6 +275,34 @@ dl.panel dd { margin: 0; overflow-wrap: anywhere; }
 .celco-toast > span { flex: 1; }
 .celco-toast .btn-close { flex: none; font-size: .68rem; margin-top: .16rem; }
 body:has(dialog[open]) { overflow: hidden; }
+.feedback-dialog {
+    box-sizing: border-box;
+    width: min(25rem, calc(100vw - 2rem));
+    max-height: 85vh;
+    padding: 1.5rem;
+    border: 1px solid #cbd6e2;
+    border-radius: 12px;
+    color: #153453;
+    background: white;
+    text-align: center;
+    box-shadow: 0 24px 80px #10263e4d;
+}
+.feedback-dialog::backdrop { background: #10263e80; }
+.feedback-icon {
+    display: inline-grid;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    background: #e2f4e9;
+    color: #197343;
+    font: bold 2rem/1 system-ui, sans-serif;
+}
+.feedback-dialog[data-level="danger"] .feedback-icon { color: #a62e34; background: #fbe8e9; }
+.feedback-dialog h2 { margin: .8rem 0 .4rem; font-size: 1.25rem; }
+.feedback-dialog p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.feedback-dialog button { margin-top: 1.25rem; padding: .5rem 1.5rem; border: 0; border-radius: .35rem; background: #0057b8; color: white; font: inherit; cursor: pointer; }
+@media print { .feedback-dialog { display: none !important; } }
 .record-dialog, .decision-dialog {
     width: min(860px, calc(100vw - 2rem));
     max-height: min(88vh, 900px);

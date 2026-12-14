@@ -35,7 +35,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $_SESSION['material_import'] = ['actor' => (int) $actor['id'],'mode' => $mode,'input' => $input,
                 'summary' => $summary,'token' => bin2hex(random_bytes(24)),'expires' => time() + 1200];
-            redirect_to($base);
+            finish_action($base);
         }
         $draft = $_SESSION['material_import'] ?? null;
         ensure(is_array($draft) && is_string($_POST['preview_token'] ?? null)
@@ -47,17 +47,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $expected[$line] = $entry['version'];
             }
             $counts = commit_material_import($draft['input'], $draft['mode'], $expected);
-            $_SESSION['flash'] = ['success', sprintf(
+            $summary = sprintf(
                 'Material import finished. Created %d, updated %d, unchanged %d.',
                 $counts['Create'],
                 $counts['Update'],
                 $counts['Unchanged']
-            )];
+            );
         }
         unset($_SESSION['material_import']);
-        redirect_to($action === 'confirm' ? 'modules/materials/index.php' : $base);
+        if ($action === 'confirm') finish_action('modules/materials/index.php', $summary);
+        finish_action($base, 'Workbook preview discarded.');
     } catch (Throwable $error) {
         $errorMessage = $error instanceof DomainException ? $error->getMessage() : friendly_error($error);
+        if (is_ajax()) json_response(false, $errorMessage, null, 422);
     }
 }
 layout_start('Import materials', 'materials');
@@ -80,7 +82,7 @@ if ($draft) {
     echo '<section class="panel"><h2>Workbook preview</h2><p>' . count($rows) . ' rows · '
         . e($draft['mode'] === 'merge' ? 'Update matching codes and add new materials' : 'Add new materials') . '</p>';
     if ($errors) {
-        echo '<div class="alert alert-warning"><p>Correct ' . $errors . ($errors === 1 ? ' row' : ' rows') . ' before importing.</p><ul>';
+        echo '<div class="alert alert-warning" data-import-errors><p>Correct ' . $errors . ($errors === 1 ? ' row' : ' rows') . ' before importing.</p><ul>';
         foreach ($issues as $reason => $lines) {
             $example = count($lines) === 1 ? 'Row ' . $lines[0] : count($lines) . ' rows, starting at row ' . $lines[0];
             echo '<li>' . e($reason) . ' (' . e($example) . ')</li>';

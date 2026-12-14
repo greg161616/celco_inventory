@@ -13,8 +13,8 @@ function verify_csrf(): void
 {
     $token = $_POST['csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
     if (!is_string($token) || empty($_SESSION['csrf']) || !hash_equals($_SESSION['csrf'], $token)) {
-        if (is_api()) {
-            json_response(false, 'Refresh the page and try again.', null, 403);
+        if (is_api() || is_ajax()) {
+            json_response(false, 'The form expired. Refresh the page and try again.', null, 403);
         }
         http_response_code(403);
         exit('The form expired. Refresh the page and try again.');

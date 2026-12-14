@@ -79,6 +79,7 @@
     }
 
     function toast(message, level = 'info') {
+        if (level === 'danger') return window.CelcoFeedback.show(message);
         const region = document.querySelector('.toast-region');
         if (!region) return;
         const tone = tones.includes(level) ? level : 'info';
@@ -141,26 +142,27 @@
             if (event.target.closest('[data-print]')) window.print();
         });
         document.querySelectorAll('[data-flash]').forEach(message => {
-            toast(message.textContent.trim(), message.dataset.flash);
+            const level = message.dataset.flash;
+            if (level === 'success' || level === 'danger') window.CelcoFeedback.show(message.textContent.trim(), level);
+            else toast(message.textContent.trim(), level);
             message.hidden = true;
         });
     }
 
     function initNotifications() {
-        const container = document.querySelector('[data-notifications]');
-        if (!container) return;
-        const badge = container.querySelector('.unread-count');
-        const list = container.querySelector('.notification-items');
-        const button = container.querySelector('button');
         let pending = false;
         let expired = false;
-        function notice(text) {
+        function notice(list, text) {
             const line = document.createElement('p');
             line.textContent = text;
             list.replaceChildren(line);
         }
         async function refresh() {
-            if (pending || expired || document.hidden) return;
+            const container = document.querySelector('[data-notifications]');
+            if (!container || pending || expired || document.hidden) return;
+            const badge = container.querySelector('.unread-count');
+            const list = container.querySelector('.notification-items');
+            const button = container.querySelector('button');
             pending = true;
             try {
                 const data = await fetchJSON(container.dataset.notifications);
@@ -179,17 +181,19 @@
                     entries.append(row);
                 }
                 if (entries.childNodes.length) list.replaceChildren(entries);
-                else notice('No notifications.');
+                else notice(list, 'No notifications.');
             } catch (error) {
                 expired = error.status === 401 || error.status === 403;
-                notice(expired ? error.message : 'Notifications could not be loaded.');
+                notice(list, expired ? error.message : 'Notifications could not be loaded.');
             } finally {
                 pending = false;
             }
         }
-        notice('Loading notifications…');
         refresh();
-        container.addEventListener('show.bs.dropdown', refresh);
+        document.addEventListener('show.bs.dropdown', event => {
+            if (event.target.closest('[data-notifications]')) refresh();
+        });
+        document.addEventListener('celco:saved', refresh);
         window.setInterval(refresh, 60000);
     }
 
@@ -228,9 +232,9 @@
         });
     }
 
-    function initDashboard() {
-        const filter = document.querySelector('[data-dashboard-filter]');
-        const results = document.querySelector('#dashboard-results');
+    function initDashboard(root) {
+        const filter = root.querySelector('[data-dashboard-filter]');
+        const results = root.querySelector('#dashboard-results');
         if (!filter || !results) return;
         const button = filter.querySelector('button[type="submit"],button:not([type])');
         let pending = false;
@@ -243,12 +247,13 @@
             const query = new URLSearchParams(new FormData(filter));
             try {
                 const data = await fetchJSON(workspace.dataset.baseUrl + '/api/dashboard.php?' + query);
+                if (!filter.isConnected) return;
                 if (typeof data.html !== 'string') throw new Error('The server returned an unexpected response.');
                 results.querySelectorAll('canvas').forEach(canvas => window.Chart?.getChart(canvas)?.destroy());
                 // This endpoint returns escaped markup from the same PHP renderer as the full page.
                 results.innerHTML = data.html;
                 initChartsAndTables(results);
-                history.replaceState(null, '', location.pathname + '?' + query);
+                if (!filter.closest('dialog')) history.replaceState(history.state, '', location.pathname + '?' + query);
                 toast('Overview updated.', 'success');
             } catch (error) {
                 toast(error.message || 'The overview could not be updated.', 'danger');
@@ -260,7 +265,19 @@
         });
     }
 
-    window.CelcoUI = Object.freeze({fetchJSON, toast, confirm: confirmAction});
+    function initPage(root) {
+        initChartsAndTables(root);
+        initDashboard(root);
+    }
+
+    function disposePage(root) {
+        root.querySelectorAll('canvas[data-chart]').forEach(canvas => window.Chart?.getChart(canvas)?.destroy());
+        root.querySelectorAll('table[data-table]').forEach(table => {
+            if (window.DataTable?.isDataTable(table)) new window.DataTable(table).destroy();
+        });
+    }
+
+    window.CelcoUI = Object.freeze({fetchJSON, toast, confirm: confirmAction, initPage, disposePage});
     document.addEventListener('change',async event=>{
         const department=event.target;
         if(department.name!=='department_id') return;
@@ -282,6 +299,5 @@
     initMenu();
     initForms();
     initNotifications();
-    initChartsAndTables();
-    initDashboard();
+    initPage(document);
 })();

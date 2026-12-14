@@ -31,6 +31,15 @@
     field.append(error);
   }
 
+  function markError(root, name, message) {
+    const control = Array.from(root.querySelectorAll('[name]')).find(element => element.name === name);
+    if (control) {
+      clearFieldError(control);
+      setFieldError(control, message);
+    }
+    return control;
+  }
+
   function refreshMaterials(form, {delay = 0, page = null, trigger = null} = {}) {
     const previous = materialRequests.get(form);
     if (previous) {
@@ -43,18 +52,14 @@
     for (const [key, value] of new FormData(form)) {
       if (value !== '') url.searchParams.set(key, value);
     }
-    if (page && !previous) url.searchParams.set('page', page);
+    if (page) url.searchParams.set('page', page);
     results.setAttribute('aria-busy', 'true');
 
     async function update() {
       try {
-        const response = await fetch(url, {signal: controller.signal, credentials: 'same-origin'});
+        const response = await window.CelcoFeedback.request(url, {signal: controller.signal});
         const html = await response.text();
         if (controller.signal.aborted || !form.isConnected) return;
-        if (new URL(response.url).pathname.endsWith('/auth/login.php')) {
-          location.assign(response.url);
-          return;
-        }
         const documentResult = new DOMParser().parseFromString(html, 'text/html');
         const next = documentResult.querySelector('[data-material-results]');
         if (!response.ok || !next) {
@@ -75,7 +80,7 @@
           (replacement || form.elements.q).focus({preventScroll: true});
         }
       } catch (error) {
-        if (!controller.signal.aborted && form.isConnected) window.CelcoUI.toast(error.message, 'danger');
+        if (!controller.signal.aborted && form.isConnected) window.CelcoFeedback.report(error);
       } finally {
         if (!controller.signal.aborted) {
           materialRequests.delete(form);
@@ -93,7 +98,7 @@
     }
     if (!event.isComposing && event.target.matches('[data-report-filters] input[name="q"]')) {
       clearTimeout(reportFilterTimers.get(event.target.form));
-      const timer = setTimeout(() => event.target.form.requestSubmit(), 350);
+      const timer = setTimeout(() => { if (event.target.isConnected) event.target.form.requestSubmit(); }, 350);
       reportFilterTimers.set(event.target.form, timer);
     }
   });
@@ -119,7 +124,7 @@
     }
     const link = event.target.closest('[data-material-results] .pagination-bar a[href]');
     if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const form = link.closest('main')?.querySelector('[data-material-filters]');
+    const form = link.closest('.record-content,main')?.querySelector('[data-material-filters]');
     if (!form) return;
     event.preventDefault();
     const url = new URL(link.href);
@@ -464,6 +469,7 @@
         const selected = materialChoices().filter(input => input.checked);
         if (!selected.length) {
           materialCount.textContent = 'Select at least one material before proceeding.';
+          window.CelcoFeedback.show(materialCount.textContent);
           return;
         }
         lines.replaceChildren();
@@ -518,6 +524,7 @@
       form.addEventListener('submit', event => {
         if (materialDetailsPanel.hidden || !lines.children.length) {
           event.preventDefault();
+          window.CelcoFeedback.show('Select the materials and complete their line details before saving.');
           materialPickerPanel.querySelector('[data-material-proceed]').focus();
         }
       });
@@ -625,7 +632,7 @@
     if (event.target.matches('.field input,.field select,.field textarea')) clearFieldError(event.target);
   });
 
-  window.CelcoForms = Object.freeze({init, refreshMaterials});
+  window.CelcoForms = Object.freeze({init, refreshMaterials, markError});
   init();
   const firstInvalid = document.querySelector('[aria-invalid="true"]');
   if (firstInvalid) {

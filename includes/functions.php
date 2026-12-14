@@ -91,6 +91,20 @@ function is_api(): bool
 {
     return str_contains($_SERVER['SCRIPT_NAME'] ?? '', '/api/');
 }
+function is_ajax(): bool
+{
+    return ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '') === 'XMLHttpRequest';
+}
+function finish_action(string $path, string $message = ''): never
+{
+    if (is_ajax()) {
+        json_response(true, $message, ['url' => app_url($path)]);
+    }
+    if ($message !== '') {
+        $_SESSION['flash'] = ['success', $message];
+    }
+    redirect_to($path);
+}
 function json_response(bool $success, string $message, mixed $data = null, int $status = 200): never
 {
     http_response_code($status);
@@ -175,7 +189,7 @@ function app_exception(Throwable $error): void
         exit(1);
     }
     $status = $error instanceof InputError ? 422 : 500;
-    if (is_api()) {
+    if (is_api() || is_ajax()) {
         json_response(false, $message, null, $status);
     }
     http_response_code($status);
@@ -189,10 +203,16 @@ function post_action(callable $work, string $path, string|callable|null $errorPa
     verify_csrf();
     try {
         $target = $work();
-        $_SESSION['flash'] = ['success','Changes saved.'];
-        redirect_to(is_string($target) ? $target : $path);
+        finish_action(is_string($target) ? $target : $path, 'Changes saved.');
     } catch (Throwable $error) {
         $message = friendly_error($error);
+        $redirectPath = is_callable($errorPath) ? $errorPath($error) : $errorPath;
+        if (is_ajax()) {
+            json_response(false, $message, [
+                'field' => $error instanceof InputError ? $error->field : null,
+                'url' => app_url($redirectPath ?? $path),
+            ], $error instanceof InputError || $error instanceof PDOException && $error->getCode() === '23000' ? 422 : 500);
+        }
         $errors = $error instanceof InputError && $error->field !== null
             ? [$error->field => $message]
             : [];
@@ -202,8 +222,7 @@ function post_action(callable $work, string $path, string|callable|null $errorPa
         } else {
             unset($_SESSION['form_state']);
         }
-        $_SESSION['flash'] = ['danger',$errors ? 'Correct the highlighted field and try again.' : $message];
-        $redirectPath = is_callable($errorPath) ? $errorPath($error) : $errorPath;
+        $_SESSION['flash'] = ['danger', $message];
         redirect_to($redirectPath ?? $path);
     }
 }

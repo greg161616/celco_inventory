@@ -48,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $copy = bin2hex(random_bytes(16));
     if (count($_SESSION['print_copies']) >= 8) array_shift($_SESSION['print_copies']);
     $_SESSION['print_copies'][$copy] = ['base'=>$base, 'version'=>$version, 'extra'=>$values, 'expires'=>time()+1800];
-    redirect_to($base . '&format=print&copy=' . $copy);
+    finish_action($base . '&format=print&copy=' . $copy);
 }
 if ($format !== 'prepare') {
     if ($form['supplement'] || $form['line_fields']) $form['prepare'] = $base . '&format=prepare' . ($copy ? '&copy=' . $copy : '');

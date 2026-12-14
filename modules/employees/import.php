@@ -24,10 +24,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $summary .= ' Skipped ' . count($skipped) . ' matching ' . (count($skipped) === 1 ? 'row' : 'rows')
                 . ' (' . implode(', ', $skipped) . ').';
         }
-        $_SESSION['flash'] = ['success', $summary];
-        redirect_to('modules/employees/index.php');
+        finish_action('modules/employees/index.php', $summary);
     } catch (Throwable $error) {
         $errorMessage = $error instanceof DomainException ? $error->getMessage() : friendly_error($error);
+        if (is_ajax()) json_response(false, $errorMessage, null, 422);
     }
 }
 

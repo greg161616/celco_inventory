@@ -25,10 +25,12 @@ if($_SERVER['REQUEST_METHOD']==='POST' && $enabled){
         ensure(is_string($confirmation) && hash_equals($password,$confirmation),'Passwords do not match.');
         create_initial_admin($username,$password);
         clear_session();
+        if (is_ajax()) finish_action('auth/login.php', 'Administrator created. You can now sign in.');
         $_SESSION['admin_setup_complete']=true;
         redirect_to('auth/login.php');
     } catch(Throwable $exception) {
         $error=friendly_error($exception);
+        if (is_ajax()) json_response(false, $error, null, 422);
     }
 }
 ?><!doctype html>
@@ -50,7 +52,7 @@ if($_SERVER['REQUEST_METHOD']==='POST' && $enabled){
         <p role="status">Setup is disabled. Configure CELCO_ADMIN_SETUP_TOKEN as a 64-character lowercase hexadecimal secret in the web server environment, then restart Apache.</p>
         <a href="<?= e(app_url('auth/login.php')) ?>">Return to sign in</a>
     <?php else: ?>
-        <form method="post" autocomplete="off"><?= csrf_field() ?>
+        <form method="post" autocomplete="off" data-account-form><?= csrf_field() ?>
             <label>Setup token<input name="setup_token" type="password" minlength="64" maxlength="64" autocomplete="off" required></label>
             <label>Username<input name="username" maxlength="80" autocomplete="username" required></label>
             <label>Password (at least <?= MIN_PASSWORD_CHARACTERS ?> characters)<input name="password" type="password" minlength="<?= MIN_PASSWORD_CHARACTERS ?>" autocomplete="new-password" required></label>
@@ -59,4 +61,4 @@ if($_SERVER['REQUEST_METHOD']==='POST' && $enabled){
         </form>
         <small>Use the private setup token provided by the server administrator.</small>
     <?php endif; ?>
-</section></main></body></html>
+</section></main><?php layout_feedback(); ?></body></html>
