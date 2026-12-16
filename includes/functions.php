@@ -98,6 +98,12 @@ function is_ajax(): bool
 function finish_action(string $path, string $message = ''): never
 {
     if (is_ajax()) {
+        // Record only completed writes. A lost response can be checked without replaying the POST.
+        $key = $_SERVER['HTTP_X_CELCO_SUBMISSION'] ?? '';
+        if (isset($_SESSION['user_id']) && preg_match('/^[a-f0-9]{32}$/D', $key)) {
+            $_SESSION['save_receipts'][$key] = ['user' => (int)$_SESSION['user_id'], 'path' => $path];
+            $_SESSION['save_receipts'] = array_slice($_SESSION['save_receipts'], -25, null, true);
+        }
         json_response(true, $message, ['url' => app_url($path)]);
     }
     if ($message !== '') {

@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 
-function report_definitions(): array
+require_once __DIR__ . '/availability.php';
+
+function report_definitions(?int $warehouse = null): array
 {
     $make = static fn (
         string $title,
@@ -22,34 +24,27 @@ function report_definitions(): array
     $matFilters = ['material_id' => 'm.id', 'category_id' => 'm.category_id'];
     $orderMaterial = 'm.material_code, m.id';
     $units = ' JOIN units u ON u.id=m.unit_id ';
-    $availability = "SELECT $matSelect, a.available_qty, a.total_qty, a.reorder_level
-        FROM %s a JOIN materials m ON m.id=a.material_id $units WHERE %s /*FILTERS*/";
+    $source = stock_availability_sql($warehouse);
+    $availability = "SELECT m.material_code,CONCAT_WS(' · ',m.name,NULLIF(m.specification,'')) material,
+            u.code unit,a.available_qty,a.total_qty,a.reorder_level
+        FROM ($source) a JOIN materials m ON m.id=a.material_id $units WHERE %s /*FILTERS*/";
     $availableColumns = $mat + [
         'available_qty' => 'Good stock', 'total_qty' => 'All conditions', 'reorder_level' => 'Reorder level',
     ];
+    // The warehouse constraint belongs inside the LEFT JOIN so missing stock stays visible.
+    $availableFilters = $matFilters + ['warehouse_id' => null];
     $catalog['inventory-summary'] = $make(
-        'Inventory Summary Report',
-        $availableColumns,
-        sprintf($availability, 'v_material_availability', '1=1'),
-        $matFilters,
-        $orderMaterial,
-        ['available_qty','total_qty']
+        'Inventory Summary Report', $availableColumns, sprintf($availability, '1=1'),
+        $availableFilters, $orderMaterial, ['available_qty','total_qty'], 'Active materials in the selected warehouse scope.'
     );
     $catalog['low-stock'] = $make(
-        'Low Stock Report',
-        $availableColumns,
-        sprintf($availability, 'v_low_stock', '1=1'),
-        $matFilters,
-        $orderMaterial,
-        [],
-        'Active materials with good stock at or below their reorder level across all warehouses.'
+        'Low Stock Report', $availableColumns, sprintf($availability, "a.stock_level='low'"),
+        $availableFilters, $orderMaterial, [],
+        'Good stock is positive and at or below the minimum. See Out-of-Stock for zero availability.'
     );
     $catalog['out-of-stock'] = $make(
-        'Out-of-Stock Report',
-        $availableColumns,
-        sprintf($availability, 'v_material_availability', 'm.is_active=1 AND a.available_qty=0'),
-        $matFilters,
-        $orderMaterial
+        'Out-of-Stock Report', $availableColumns, sprintf($availability, "a.stock_level='out'"),
+        $availableFilters, $orderMaterial
     );
 
     $stockBase = "FROM inventory_stocks s JOIN materials m ON m.id=s.material_id

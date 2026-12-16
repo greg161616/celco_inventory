@@ -12,6 +12,7 @@ if ($module === 'materials') {
 }
 $title = module_nav()[$module]['label'];
 $singular = ['materials'=>'material','categories'=>'category','units'=>'unit','suppliers'=>'supplier','warehouses'=>'warehouse','departments'=>'department','employees'=>'employee','projects'=>'project'][$module];
+$actionNoun = in_array($module, ['materials', 'employees'], true) ? $singular : 'record';
 $base = "modules/$module/index.php";
 $id = id_value($_GET['id'] ?? null, false);
 $edit = isset($_GET['edit']);
@@ -65,12 +66,14 @@ post_action(function () use ($module, $id, $base) {
     return $base . '?id=' . catalog_save($module, $_POST, $id);
 }, $base . ($formParams ? '?' . http_build_query($formParams) : ''));
 if ($module === 'materials' && !$id && !$edit && ($_GET['tab'] ?? '') === 'balance') {
-    $query = http_build_query(array_intersect_key($_GET, ['q' => true, 'category' => true, 'supply_type' => true, 'page' => true, 'view' => true]));
+    $query = http_build_query(array_intersect_key($_GET, ['q' => true, 'category' => true, 'supply_type' => true, 'page' => true,
+        'view' => true, 'receipt_month'=>true, 'warehouse_id'=>true, 'level'=>true]));
     redirect_to('modules/stock-balance/index.php' . ($query === '' ? '' : '?' . $query));
 }
 $record = $id ? row("SELECT * FROM $module WHERE id=?", [$id]) : $workbookDefaults;
 ensure(!$id || (bool)$record, 'Record not found.');
-if ($module === 'employees' && isset($record['first_name'])) {
+if ($module === 'employees' && (($edit && !$id) || isset($record['first_name']))) {
+    $record['employee_no'] ??= doc_number('EMP');
     $fields = ['employee_no' => $fields['employee_no']] + employee_name_fields() + $fields;
     unset($fields['full_name']);
 }
@@ -93,7 +96,7 @@ if ($edit) {
         }, $options, ($fields[$key][3] ?? true) && $type !== 'code');
     }
     echo '</div>';
-    button_action('save', $module === 'materials' ? 'Save material' : 'Save record');
+    button_action('save', 'Save ' . $actionNoun);
     echo '</form>';
 } elseif ($id) {
     page_link($base, 'Back to list');
@@ -145,13 +148,12 @@ if ($edit) {
             dialog_link('modules/employees/import.php', 'Import Excel');
         }
         if ($manage) {
-            dialog_link($base . '?edit=1', $module === 'materials' ? 'Add material' : 'Add record', 'btn btn-primary');
+            dialog_link($base . '?edit=1', 'Add ' . $actionNoun, 'btn btn-primary');
         }
         echo '</div>';
     }
-    $liveFilters = $module === 'materials';
-    echo '<form method="get" class="panel form-grid"' . ($liveFilters ? ' data-material-filters action="' . e(app_url($base)) . '"' : '') . '>';
-    field('q', 'Search', $_GET['q'] ?? '', $liveFilters ? 'search' : 'text');
+    echo '<form method="get" action="' . e(app_url($base)) . '" class="panel form-grid" data-live-filters>';
+    field('q', 'Search', $_GET['q'] ?? '', 'search');
     $where = [];
     $args = [];
     $q = string_value($_GET['q'] ?? '', 150, false);
@@ -184,11 +186,7 @@ if ($edit) {
             $args[] = id_value($_GET['category']);
         }
     }
-    if (!$liveFilters) {
-        echo '<button class="btn btn-outline-primary">Filter</button>';
-    }
-    echo '</form>';
-    if ($liveFilters) echo '<div data-material-results>';
+    echo '<button class="btn btn-outline-primary">Filter</button></form><div data-filter-results>';
     $where = $where ? ' WHERE ' . implode(' AND ', $where) : '';
     $cols = [];
     $select = ['t.id'];
@@ -198,7 +196,8 @@ if ($edit) {
             continue;
         }
         $cols[$key] = $label;
-        $expr = "t.$key";
+        $expr = $module === 'materials' && $key === 'name'
+            ? "CONCAT_WS(' · ',t.name,NULLIF(t.specification,''))" : "t.$key";
         if ($type === 'ref') {
             $joins .= " LEFT JOIN $arg x_$key ON x_$key.id=t.$key";
             $expr = "x_$key.name";
@@ -210,6 +209,6 @@ if ($edit) {
     }
     table_html($cols, rows('SELECT ' . implode(',', $select) . " FROM $module t $joins $where ORDER BY t.id DESC" . page_limit(), $args), fn ($r) => dialog_link($base . '?id=' . $r['id'],'View'));
     pager((int)scalar("SELECT COUNT(*) FROM $module t $where",$args));
-    if ($liveFilters) echo '</div><span class="visually-hidden" role="status" data-material-count></span>';
+    echo '</div>';
 }
 layout_end();

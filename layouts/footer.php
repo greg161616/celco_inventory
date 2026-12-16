@@ -26,6 +26,7 @@ function layout_scripts(): void
         'lib/chart.js/dist/chart.umd.js',
         'js/app.js?v=' . filemtime(APP_ROOT . '/assets/js/app.js'),
         'js/forms.js?v=' . filemtime(APP_ROOT . '/assets/js/forms.js'),
+        'js/operations.js?v=' . filemtime(APP_ROOT . '/assets/js/operations.js'),
         'js/dialogs.js?v=' . filemtime(APP_ROOT . '/assets/js/dialogs.js'),
     ];
     foreach ($scripts as $script): ?>
@@ -48,6 +49,7 @@ function layout_end(): void
         <button type="button" class="btn-close" data-dismiss-record aria-label="Close dialog"></button>
     </header>
     <div class="record-content page-content"></div>
+    <div class="toast-region" aria-live="polite" aria-atomic="false"></div>
 </dialog>
 <dialog class="decision-dialog" id="decision-dialog" aria-labelledby="decision-title" aria-describedby="decision-detail">
     <form method="dialog">

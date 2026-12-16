@@ -6,7 +6,9 @@ function layout_navbar(string $title, string $module, array $navigation): void
     $user = current_user();
     $name = trim((string) ($user['full_name'] ?? '')) ?: (string) ($user['username'] ?? '');
     $initial = mb_strtoupper(mb_substr($name, 0, 1));
-    $label = $navigation[$module]['label'] ?? $title;
+    $item = $navigation[$module] ?? null;
+    $label = $item['label'] ?? $title;
+    $group = $item['group'] ?? null;
     $notifications = $navigation['notifications'] ?? null;
     ?>
 <header class="topbar">
@@ -16,6 +18,10 @@ function layout_navbar(string $title, string $module, array $navigation): void
         </button>
         <nav class="page-crumb" aria-label="Breadcrumb">
             <a href="<?= e(app_url('index.php')) ?>" aria-label="Home"><i class="bi bi-house-door" aria-hidden="true"></i></a>
+            <?php if ($group !== null && $group !== 'Workspace'): ?>
+                <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                <span><?= e($group) ?></span>
+            <?php endif; ?>
             <i class="bi bi-chevron-right" aria-hidden="true"></i>
             <span><?= e($label) ?></span>
         </nav>

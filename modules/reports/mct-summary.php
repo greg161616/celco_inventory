@@ -33,9 +33,9 @@ $tickets = rows("SELECT d.id,d.document_no,d.document_date,
 
 layout_start('Material Credit Ticket Summary', 'reports');
 page_link('modules/reports/index.php', 'Back to Reports');
-echo '<form class="panel form-grid" method="get" action="' . e(app_url('modules/reports/mct-summary.php')) . '">';
+echo '<form class="panel form-grid" method="get" data-live-filters action="' . e(app_url('modules/reports/mct-summary.php')) . '">';
 field('q', 'Find MCT number, material, or employee', $query);
-echo '<div><button class="btn btn-primary">Search</button></div></form>';
+echo '<div><button class="btn btn-primary">Search</button></div></form><div data-filter-results>';
 $columns = [
     'document_no' => 'MCT No.',
     'document_date' => 'Date',
@@ -76,4 +76,5 @@ if (!$tickets) {
 }
 echo '</tbody></table></div></section>';
 pager($total);
+echo '</div>';
 layout_end();

@@ -153,5 +153,5 @@ function request_access(int $id, int $actor): array
 }
 function request_lines(int $id): array
 {
-    return rows("SELECT f.*,CASE WHEN u.code='M' THEN i.installation_name ELSE '' END installation_name,m.name material,u.code unit,COALESCE(s.quantity,0) available FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN requisition_items i ON i.id=f.requisition_item_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
+    return rows("SELECT f.*,m.material_code,CASE WHEN u.code='M' THEN i.installation_name ELSE '' END installation_name,CONCAT_WS(' · ',m.material_code,m.name,NULLIF(m.specification,'')) material,u.code unit,COALESCE(s.quantity,0) available FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN requisition_items i ON i.id=f.requisition_item_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
 }

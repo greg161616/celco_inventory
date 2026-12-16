@@ -38,7 +38,7 @@ function layout_start(string $title, string $module = ''): void
     $GLOBALS['form_state'] = $_SESSION['form_state'] ?? ['values' => [],'errors' => []];
     unset($_SESSION['form_state']);
     ?>
-<body class="workspace" data-base-url="<?= e(rtrim(app_url(''), '/')) ?>">
+<body class="workspace" data-base-url="<?= e(rtrim(app_url(''), '/')) ?>" data-session-timeout="<?= e((string)max(5, min(480, (int)setting('session_timeout', '30')))) ?>">
 <a class="skip-link" href="#main-content">Skip to content</a>
 <?php layout_sidebar($module, $navigation); ?>
 <button class="sidebar-overlay" type="button" aria-label="Close navigation" data-menu-close hidden></button>
@@ -48,7 +48,7 @@ function layout_start(string $title, string $module = ''): void
         <div class="d-none d-print-block mb-3">
             <strong><?= e(setting('company_name','Camotes Electric Cooperative, Inc.')) ?></strong>
             <div><?= e(setting('system_name','CELCO Material Inventory Management System')) ?></div>
-            <small><?= e(date('Y-m-d H:i T').' · '.(current_user()['username'] ?? '')) ?></small>
+            <small>Printed by <?= e(current_user()['full_name'] ?: current_user()['username'] ?? '') ?> · <?= e(date('Y-m-d H:i T')) ?></small>
         </div>
         <div class="page-heading">
             <h1><?= e($title) ?></h1>

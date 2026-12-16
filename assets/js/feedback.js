@@ -19,12 +19,21 @@
     }
 
     async function request(url, options = {}) {
-        const response = await fetch(url, {
-            ...options,
-            credentials: 'same-origin',
-            mode: 'same-origin',
-            headers: {...options.headers, 'X-Requested-With': 'XMLHttpRequest'}
-        });
+        let response;
+        try {
+            response = await fetch(url, {
+                ...options,
+                credentials: 'same-origin',
+                mode: 'same-origin',
+                headers: {...options.headers, 'X-Requested-With': 'XMLHttpRequest'}
+            });
+        } catch (error) {
+            if (!(error instanceof TypeError)) throw error;
+            const message = options.method === 'POST'
+                ? 'The connection failed. Check the latest record before trying again.'
+                : 'Could not reach the server. Check your connection and try again.';
+            throw new Error(message, {cause: error});
+        }
         if (response.ok) return response;
         let message = 'The server returned HTTP ' + response.status + '.';
         let data = null;
@@ -40,8 +49,30 @@
         throw Object.assign(new Error(message), {status: response.status, data});
     }
 
-    async function submit(url, data) {
-        const response = await request(url, {method: 'POST', body: data, headers: {Accept: 'application/json'}});
+    // Keep the submit button's size and original label while the request is pending.
+    async function withSubmission(form, submitter, send) {
+        const button = submitter || form.querySelector('button[type=submit],button:not([type])');
+        const status = document.createElement('span');
+        status.className = 'submission-status';
+        status.setAttribute('role', 'status');
+        form.after(status);
+        form.setAttribute('aria-busy', 'true');
+        const delay = setTimeout(() => {
+            button?.setAttribute('data-submitting', '');
+            status.textContent = form.dataset.pendingSave ? 'Checking save status…' : 'Processing…';
+        }, 160);
+        try {
+            return await send();
+        } finally {
+            clearTimeout(delay);
+            button?.removeAttribute('data-submitting');
+            form.removeAttribute('aria-busy');
+            status.remove();
+        }
+    }
+
+    async function submit(url, data, headers = {}) {
+        const response = await request(url, {method: 'POST', body: data, headers: {Accept: 'application/json', ...headers}});
         if (!response.headers.get('Content-Type')?.includes('application/json')) {
             throw Error('The server did not confirm the result. Check the record before submitting again.');
         }
@@ -51,7 +82,8 @@
     }
 
     async function report(error) {
-        const message = error instanceof TypeError ? 'The connection failed. Check your connection and the latest record before trying again.' : error.message;
+        const message = error instanceof TypeError ? 'The page could not be updated. Refresh the page to continue.' : error.message;
+        if (error instanceof TypeError) console.error(error);
         await show(message || 'The request could not be completed.');
         if (error.status === 401 && error.data?.url) location.assign(error.data.url);
     }
@@ -64,6 +96,12 @@
         event.preventDefault();
         if (invalidField) return;
         invalidField = field;
+        if (field.name && field.closest('.field') && window.CelcoForms) {
+            window.CelcoForms.markError(field.form, field.name, field.validationMessage);
+            field.focus();
+            setTimeout(() => { invalidField = null; }, 0);
+            return;
+        }
         const label = field.labels?.[0];
         const name = label?.querySelector('span')?.textContent.trim() || label?.firstChild?.textContent.trim() || field.name;
         show([name, field.validationMessage].filter(Boolean).join(' — ')).then(() => {
@@ -79,7 +117,7 @@
         const data = new FormData(form);
         form.inert = true;
         try {
-            const result = await submit(form.action, data);
+            const result = await withSubmission(form, event.submitter, () => submit(form.action, data));
             if (result.message) await show(result.message, 'success');
             location.assign(result.data.url);
         } catch (error) {
@@ -89,5 +127,5 @@
         }
     });
 
-    window.CelcoFeedback = Object.freeze({show, request, submit, report});
+    window.CelcoFeedback = Object.freeze({show, request, submit, report, withSubmission});
 })();

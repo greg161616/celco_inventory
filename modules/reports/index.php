@@ -5,7 +5,7 @@ require_once dirname(__DIR__, 2) . '/config/app.php';
 require_once APP_ROOT . '/includes/report_definitions.php';
 
 $actor = require_user();
-$definitions = report_definitions();
+$definitions = report_definitions(id_value($_GET['warehouse_id'] ?? null, false));
 $defaultReport = can('reports.view') ? 'inventory-summary' : 'audit-trail';
 $slug = choice($_GET['report'] ?? $defaultReport, array_keys($definitions));
 $report = $definitions[$slug];
@@ -16,7 +16,7 @@ $where = [];
 $bindings = [];
 $captions = [];
 $selectors = [
-    'material_id' => ['Material', 'materials', "CONCAT(material_code, ' · ', name)"],
+    'material_id' => ['Material', 'materials', "CONCAT_WS(' · ',material_code,name,NULLIF(specification,''))"],
     'category_id' => ['Category', 'categories', 'name'],
     'warehouse_id' => ['Warehouse', 'warehouses', 'name'],
     'department_id' => ['Department', 'departments', 'name'],
@@ -74,6 +74,7 @@ foreach ($report['filters'] as $key => $expression) {
         } else {
             $captions[] = $enums[$key][0] . ' ' . $params[$key];
         }
+        if ($expression === null) continue;
         $alternatives = [];
         foreach ((array) $expression as $column) {
             $alternatives[] = "$column = ?";
@@ -160,21 +161,21 @@ if (can('reports.view')) {
 if (can('stock.return')) {
     page_link('modules/reports/mct-summary.php', 'Material Credit Ticket Summary');
 }
-echo '<div class="no-print"><form class="panel form-grid" method="get">';
+echo '<div class="no-print"><form class="panel report-picker" method="get">';
 $choices = [];
 foreach ($definitions as $key => $definition) {
     if (can($definition['permission'])) {
         $choices[$key] = $definition['title'];
     }
 }
-echo '<div class="d-flex flex-wrap gap-2" role="group" aria-label="Reports">';
+echo '<label class="field"><span>Find a report</span><input class="form-control" type="search" data-report-search placeholder="Search reports"></label>'
+    . '<label class="field"><span>Report</span><select class="form-select" name="report" data-report-choice required>';
 foreach ($choices as $key => $label) {
-    $class = $key === $slug ? 'btn btn-primary' : 'btn btn-outline-primary';
-    echo '<button type="submit" class="' . e($class) . '" name="report" value="' . e($key) . '">' . e($label) . '</button>';
+    echo '<option value="' . e($key) . '"' . ($key === $slug ? ' selected' : '') . '>' . e($label) . '</option>';
 }
-echo '</div></form>';
+echo '</select></label><button class="btn btn-primary">Open report</button></form>';
 if ($report['filters']) {
-    echo '<form class="panel form-grid" method="get" data-report-filters><input type="hidden" name="report" value="' . e($slug) . '">';
+    echo '<form class="panel form-grid" method="get" data-live-filters><input type="hidden" name="report" value="' . e($slug) . '">';
     foreach ($report['filters'] as $key => $expression) {
         if ($key === 'date') {
             $months = array_combine(range(1, 12), [
@@ -196,16 +197,17 @@ if ($report['filters']) {
             field($key, $label, $params[$key] ?? '', 'select', array_combine($values, $values));
         }
     }
-    echo '<div>';
+    echo '<div><button class="btn btn-primary">Apply filters</button> ';
     page_link($base . '?report=' . rawurlencode($slug), 'Clear filters');
     echo '</div></form>';
 }
+echo '</div><div data-filter-results>';
 if ($slug === 'stock-card' && can('inventory.view')) {
     $selection = array_intersect_key($params, array_flip(['warehouse_id','stock_condition','month','year']));
     if (isset($params['material_id'])) $selection['id'] = $params['material_id'];
-    dialog_link('modules/materials/bin-card.php?' . http_build_query($selection), 'Warehouse bin card');
+    dialog_link('modules/materials/bin-card.php?' . http_build_query($selection), 'Warehouse bin card', 'btn btn-outline-primary no-print');
 }
-echo '</div><section class="panel"><p>' . e($metadata['company']) . '</p><h2>' . e($report['title']) . '</h2><p>Generated '
+echo '<section class="panel"><p>' . e($metadata['company']) . '</p><h2>' . e($report['title']) . '</h2><p>Generated '
     . e($metadata['generated_at']) . ' by ' . e($metadata['generated_by']) . '</p>';
 if ($metadata['address'] !== '') {
     echo '<p>' . e($metadata['address']) . '</p>';
@@ -216,11 +218,11 @@ if ($metadata['filters'] !== '') {
 if ($report['note']) {
     echo '<p>' . e($report['note']) . '</p>';
 }
-echo '<div class="no-print">';
-foreach (['pdf' => 'PDF','xlsx' => 'Excel','csv' => 'CSV'] as $type => $label) {
-    page_link($base . '?' . http_build_query($params + ['format' => $type]), $label);
-}
-dialog_link($base . '?' . http_build_query($params + ['format' => 'print']), 'Print view');
+echo '<div class="no-print d-flex flex-wrap gap-2 mt-2">';
+page_link($base . '?' . http_build_query($params + ['format' => 'xlsx']), 'Export to Excel', 'btn btn-primary');
+page_link($base . '?' . http_build_query($params + ['format' => 'pdf']), 'PDF', 'btn btn-outline-primary');
+page_link($base . '?' . http_build_query($params + ['format' => 'csv']), 'CSV', 'btn btn-outline-primary');
+dialog_link($base . '?' . http_build_query($params + ['format' => 'print']), 'Print view', 'btn btn-outline-primary');
 echo '</div></section>';
 table_html($report['columns'], $data);
 if ($format === 'html') {
@@ -234,4 +236,5 @@ if ($totals) {
 if ($metadata['footer'] !== '') {
     echo '<p>' . e($metadata['footer']) . '</p>';
 }
+echo '</div>';
 layout_end();

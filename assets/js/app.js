@@ -9,6 +9,29 @@
     const tones = ['info', 'success', 'warning', 'danger'];
     const colors = ['#0057b8', '#edb400', '#258375', '#64748b', '#a85b18', '#5472a4', '#704997'];
 
+    // Short, non-blocking effects for elements updated in place.
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const effects = {
+        reveal: [{opacity: .55}, 160],
+        select: [{scale: '.94', opacity: .65}, 150],
+        scan: [{backgroundColor: '#cce6ff', boxShadow: 'inset 0 0 0 2px #2778c8'}, 400],
+        quantity: [{backgroundColor: '#ffedac'}, 600],
+        status: [{scale: '.94', boxShadow: '0 0 0 4px #1871cc36'}, 220]
+    };
+    function motion(element, effect = 'reveal') {
+        if (!element?.animate || reducedMotion.matches) return;
+        const [from, duration] = effects[effect];
+        const current = element.getAnimations().find(animation => animation.id === 'celco-motion');
+        current?.cancel();
+        element.animate([from, {}], {id: 'celco-motion', duration, easing: 'ease-out'});
+    }
+    reducedMotion.addEventListener('change', () => {
+        if (!reducedMotion.matches) return;
+        for (const animation of document.getAnimations()) {
+            if (animation.id === 'celco-motion') animation.cancel();
+        }
+    });
+
     function setDesktopPreference(compact) {
         try { localStorage.setItem('celco.sidebar.compact', compact ? '1' : '0'); } catch { /* Storage is optional. */ }
     }
@@ -26,6 +49,7 @@
             workspace.classList.toggle('menu-compact', localStorage.getItem('celco.sidebar.compact') === '1');
         } catch { /* Use the full sidebar when browser storage is unavailable. */ }
         closeMenu();
+        workspace.classList.add('menu-ready');
         mobile.addEventListener('change', () => closeMenu());
         toggle.addEventListener('click', () => {
             if (!mobile.matches) {
@@ -80,7 +104,7 @@
 
     function toast(message, level = 'info') {
         if (level === 'danger') return window.CelcoFeedback.show(message);
-        const region = document.querySelector('.toast-region');
+        const region = document.querySelector('#record-dialog[open] .toast-region') || document.querySelector('.toast-region');
         if (!region) return;
         const tone = tones.includes(level) ? level : 'info';
         const item = document.createElement('div');
@@ -93,6 +117,12 @@
         close.type = 'button';
         close.setAttribute('aria-label', 'Dismiss message');
         close.addEventListener('click', () => item.remove());
+        if (tone === 'success') {
+            const check = document.createElement('i');
+            check.className = 'bi bi-check-circle-fill';
+            check.setAttribute('aria-hidden', 'true');
+            item.append(check);
+        }
         item.append(content, close);
         region.append(item);
         if (tone !== 'danger') window.setTimeout(() => item.remove(), 8000);
@@ -143,7 +173,7 @@
         });
         document.querySelectorAll('[data-flash]').forEach(message => {
             const level = message.dataset.flash;
-            if (level === 'success' || level === 'danger') window.CelcoFeedback.show(message.textContent.trim(), level);
+            if (level === 'danger') window.CelcoFeedback.show(message.textContent.trim(), level);
             else toast(message.textContent.trim(), level);
             message.hidden = true;
         });
@@ -167,12 +197,15 @@
             try {
                 const data = await fetchJSON(container.dataset.notifications);
                 const count = Math.max(0, Number(data.unread) || 0);
+                const previous = badge.textContent;
                 badge.textContent = count > 99 ? '99+' : String(count);
                 badge.hidden = count === 0;
+                if (count && previous !== badge.textContent) motion(badge, 'select');
                 button.setAttribute('aria-label', 'Notifications, ' + count + ' unread');
                 const entries = document.createDocumentFragment();
                 for (const item of (data.items || []).slice(0, 6)) {
-                    const row = document.createElement('div');
+                    const row = document.createElement(item.url ? 'a' : 'div');
+                    if (item.url) row.href = item.url;
                     const title = document.createElement('strong');
                     title.textContent = item.title || 'Notification';
                     const message = document.createElement('small');
@@ -203,9 +236,10 @@
                 new window.DataTable(table, {pageLength: 25, order: []});
             }
         });
-        if (!window.Chart) return;
-        window.Chart.defaults.font.family = 'Inter, Segoe UI, Roboto, Arial, sans-serif';
-        window.Chart.defaults.color = '#52667b';
+        if (window.Chart) {
+            window.Chart.defaults.font.family = 'Inter, Segoe UI, Roboto, Arial, sans-serif';
+            window.Chart.defaults.color = '#52667b';
+        }
         root.querySelectorAll('canvas[data-chart]').forEach(canvas => {
             try {
                 const config = JSON.parse(canvas.dataset.chart);
@@ -226,48 +260,18 @@
             } catch {
                 const message = document.createElement('p');
                 message.className = 'empty-state';
-                message.textContent = 'This chart could not be displayed.';
-                canvas.replaceWith(message);
-            }
-        });
-    }
-
-    function initDashboard(root) {
-        const filter = root.querySelector('[data-dashboard-filter]');
-        const results = root.querySelector('#dashboard-results');
-        if (!filter || !results) return;
-        const button = filter.querySelector('button[type="submit"],button:not([type])');
-        let pending = false;
-        filter.addEventListener('submit', async event => {
-            event.preventDefault();
-            if (pending) return;
-            pending = true;
-            button.disabled = true;
-            results.setAttribute('aria-busy', 'true');
-            const query = new URLSearchParams(new FormData(filter));
-            try {
-                const data = await fetchJSON(workspace.dataset.baseUrl + '/api/dashboard.php?' + query);
-                if (!filter.isConnected) return;
-                if (typeof data.html !== 'string') throw new Error('The server returned an unexpected response.');
-                results.querySelectorAll('canvas').forEach(canvas => window.Chart?.getChart(canvas)?.destroy());
-                // This endpoint returns escaped markup from the same PHP renderer as the full page.
-                results.innerHTML = data.html;
-                initChartsAndTables(results);
-                if (!filter.closest('dialog')) history.replaceState(history.state, '', location.pathname + '?' + query);
-                toast('Overview updated.', 'success');
-            } catch (error) {
-                toast(error.message || 'The overview could not be updated.', 'danger');
-            } finally {
-                pending = false;
-                results.removeAttribute('aria-busy');
-                button.disabled = false;
+                message.textContent = 'Chart unavailable. The figures are shown below.';
+                const fallback = canvas.closest('section')?.querySelector('.chart-data');
+                if (fallback) fallback.open = true;
+                window.Chart?.getChart(canvas)?.destroy();
+                (canvas.closest('.chart-box') || canvas).replaceWith(message);
             }
         });
     }
 
     function initPage(root) {
         initChartsAndTables(root);
-        initDashboard(root);
+        window.CelcoOperations?.init(root);
     }
 
     function disposePage(root) {
@@ -277,7 +281,7 @@
         });
     }
 
-    window.CelcoUI = Object.freeze({fetchJSON, toast, confirm: confirmAction, initPage, disposePage});
+    window.CelcoUI = Object.freeze({fetchJSON, motion, toast, confirm: confirmAction, initPage, disposePage});
     document.addEventListener('change',async event=>{
         const department=event.target;
         if(department.name!=='department_id') return;
@@ -300,4 +304,16 @@
     initForms();
     initNotifications();
     initPage(document);
+
+    // Session expiry warning — fires 2 minutes before timeout
+    (function initSessionWarning() {
+        const timeout = parseInt(document.body.dataset.sessionTimeout || '0', 10);
+        if (!timeout || timeout < 3) return;
+        const warnAt = (timeout - 2) * 60 * 1000;
+        setTimeout(() => {
+            if (typeof window.CelcoUI !== 'undefined' && window.CelcoUI.toast) {
+                window.CelcoUI.toast('Your session expires in 2 minutes. Keep working to stay signed in.', 'warning');
+            }
+        }, warnAt);
+    })();
 })();

@@ -24,6 +24,13 @@ CELCO IMS records the receipt, issue, return, transfer, count and disposal of el
 
 6. Set company and report details in **Settings**. Add departments, employees, warehouses and materials before entering a receiving or opening document. The base path is detected from the Apache document root. Set `CELCO_BASE_PATH` to the URL path prefix, for example `/stores`, when using a virtual directory or reverse proxy with a different prefix.
 
+## Everyday workflows
+
+- **Employees → Import Excel** accepts one worksheet with First Name, Last Name, MI, Extension, Position and Department. Choose **Preview workbook** to check all rows. Match each unknown department to an active one or select **Create** when offered. Choose **Update preview** after changing a selection. **Import employees** creates the reviewed records and skips duplicate names in the same department. Previews expire after 20 minutes.
+- **My work → Task → Shortages** shows requests and issuance drafts that need more good stock. **Prepare transfer** fills out the source, destination and proposed quantity. Check the remaining stock at the source. Saving a draft does not move or reserve stock. Recheck the issue after the transfer is posted.
+- **Physical counts** groups conditions under each material. A blank is uncounted. Enter 0 to confirm none were found. Enter the observed serials for tracked materials and explain any discrepancy. Check the save status before leaving. A separate reviewer can approve the count or request a recount with a note. If warehouse stock changes during counting, cancel the old count and start a new one.
+- **Scanning** works with a keyboard-style reader that sends the material code followed by Enter. Scan serials one per line. The camera button appears when the browser provides barcode detection and camera access, typically on localhost or HTTPS. It reads a single code at a time. The code must contain the material code or serial number itself.
+
 ## Project layout
 
 | Directory | Responsibility |

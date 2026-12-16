@@ -3,6 +3,7 @@
 declare(strict_types=1);
 require_once dirname(__DIR__, 2) . '/config/app.php';
 require_once APP_ROOT . '/includes/counts.php';
+require_once APP_ROOT . '/includes/count_view.php';
 $user = require_permission(module_nav()['stock-counts']['permission']);
 $actor = (int)$user['id'];
 $base = 'modules/stock-counts/index.php';
@@ -16,18 +17,26 @@ post_action(function () use ($id, $base, $actor) {
         return $base . '?id=' . open_count($_POST, $actor, submitted_number('COUNT', $_POST));
     }
     ensure((bool)$id, 'Choose a counting session.');
-    if ($action === 'save') {
+    if ($action === 'save' || $action === 'autosave') {
         require_permission('stock_count.manage');
-        record_count_items($id, $actor, $_POST['items'] ?? []);
+        $items = $_POST['items'] ?? [];
+        ensure(is_array($items) && $items && count($items) <= 100, 'Choose a page of count lines.');
+        $changes = record_count_items($id, $actor, $items);
+        if ($action === 'autosave') {
+            $warehouse = (int)scalar('SELECT warehouse_id FROM stock_counts WHERE id=?', [$id]);
+            json_response(true, 'Count saved.', $changes + ['progress'=>count_progress($id),
+                'stale'=>!count_snapshot_current($id,$warehouse)]);
+        }
+        return $base . '?' . http_build_query(['id'=>$id,'page'=>page_num()] + array_intersect_key($_GET, ['filter'=>1,'q'=>1]));
     } else {
-        count_transition($id, $action, $actor);
+        count_transition($id, $action, $actor, (string)($_POST['recount_note'] ?? ''));
     }
     return $base . '?id=' . $id . '&page=' . page_num();
 }, $base . ($id ? '?id=' . $id . '&page=' . page_num() : '?new=1'), function (Throwable $error) use ($id, $base): string {
     $page = page_num();
     if ($id && $error instanceof InputError && preg_match('/^items\[(\d+)\]\[quantity\]$/', $error->field ?? '', $match)) {
         $position = scalar(
-            'SELECT row_position FROM (SELECT i.id,ROW_NUMBER() OVER (ORDER BY m.name,i.stock_condition,i.id) row_position FROM stock_count_items i JOIN materials m ON m.id=i.material_id WHERE i.stock_count_id=?) ranked WHERE id=?',
+            'SELECT row_position FROM (SELECT i.id,DENSE_RANK() OVER (ORDER BY m.name,m.material_code,m.id) row_position FROM stock_count_items i JOIN materials m ON m.id=i.material_id WHERE i.stock_count_id=?) ranked WHERE id=?',
             [$id,(int)$match[1]]
         );
         if ($position !== false && $position !== null) {
@@ -41,38 +50,14 @@ if ($c) {
     page_link($base, 'Counting sessions');
     page_link($base . '?id=' . $id . '&print=1', 'Full count sheet');
     print_button();
-    echo '<section class="panel"><h2>' . e($c['count_no']) . '</h2><p>' . e(implode(' · ', [$c['warehouse'],$c['count_date'],$c['counter'],$c['status']])) . '</p><p>' . e($c['remarks']) . '</p>';
+    echo '<section class="panel"><h2>' . e($c['count_no']) . '</h2><p>' . e(implode(' · ', [$c['warehouse'],$c['count_date'],$c['counter']]))
+        . ' · ' . status_badge($c['status'], $c['count_no']) . '</p><p>' . e($c['remarks']) . '</p>';
     if ($c['adjustment_document_id']) {
         echo '<p>Adjustment ' . e(scalar('SELECT document_no FROM stock_documents WHERE id=?', [$c['adjustment_document_id']])) . '</p>';
     }
     $form = $c['counted_by'] == $actor && $c['status'] === 'COUNTING' && can('stock_count.manage') && !isset($_GET['print']);
-    $lines = rows("SELECT i.*,m.name,m.is_serialized,u.code unit,(i.counted_qty-i.system_qty) variance,(SELECT GROUP_CONCAT(s.serial_number ORDER BY s.id SEPARATOR '\n') FROM material_serials s JOIN stock_count_item_serials x ON x.serial_id=s.id WHERE x.stock_count_item_id=i.id) serials FROM stock_count_items i JOIN materials m ON m.id=i.material_id JOIN units u ON u.id=m.unit_id WHERE stock_count_id=? ORDER BY m.name,i.stock_condition,i.id" . (isset($_GET['print']) ? '' : page_limit()), [$id]);
-    $snapshot = json_decode((string)scalar("SELECT details FROM audit_logs WHERE action='COUNT_SNAPSHOT' AND entity_type='stock_counts' AND entity_id=? ORDER BY id DESC LIMIT 1", [$id]), true) ?? [];
-    foreach ($lines as &$countLine) {
-        $expected = $snapshot['expected_serials'][$countLine['id']] ?? [];
-        $observed = serial_names($countLine['serials'] ?? '');
-        $countLine['missing'] = $countLine['counted_qty'] === null ? '' : implode(', ', array_udiff($expected, $observed, 'strcasecmp'));
-        $countLine['unexpected'] = implode(', ', array_udiff($observed, $expected, 'strcasecmp'));
-    }unset($countLine);
     echo '</section>';
-    if ($form) {
-        echo '<form method="post" class="panel">' . csrf_field();
-        foreach ($lines as $line) {
-            $key = 'items[' . $line['id'] . ']';
-            echo '<fieldset><legend>' . e($line['name'] . ' · ' . $line['stock_condition'] . ' · ' . $line['system_qty'] . ' ' . $line['unit']) . '</legend><div class="form-grid">';
-            field($key . '[quantity]', 'Counted quantity', $line['counted_qty']);
-            if ($line['is_serialized']) {
-                field($key . '[serials]', 'Observed serials', $line['serials'], 'textarea');
-            }field($key . '[remarks]', 'Discrepancy explanation', $line['remarks']);
-            echo '</div></fieldset>';
-        }button_action('save', 'Save this page');
-        echo '</form>';
-    } else {
-        table_html(['name' => 'Material','stock_condition' => 'Condition','unit' => 'Unit','system_qty' => 'Snapshot','counted_qty' => 'Counted','variance' => 'Discrepancy','serials' => 'Observed serials','missing' => 'Missing serials','unexpected' => 'Unexpected serials','remarks' => 'Explanation'], $lines);
-    }
-    if (!isset($_GET['print'])) {
-        pager((int)scalar('SELECT COUNT(*) FROM stock_count_items WHERE stock_count_id=?', [$id]));
-    }
+    render_count_workspace($c, $form, $base);
     echo '<form method="post" class="no-print">' . csrf_field();
     if ($form) {
         button_action('submit', 'Submit count for review', true);
@@ -82,10 +67,15 @@ if ($c) {
     }
     if ($c['status'] === 'REVIEWED' && $c['counted_by'] != $actor && can('stock_count.approve')) {
         button_action('approve', 'Approve and post discrepancies', true);
+        echo '<details class="recount-note"><summary>Return to counter</summary>';
+        field('recount_note','What should be checked?', '', 'textarea');
+        button_action('recount', 'Request recount', true, 'Return this session to the assigned counter without posting adjustments.');
+        echo '</details>';
     }
     if (in_array($c['status'], ['COUNTING','REVIEWED'], true) && ($c['counted_by'] == $actor || can('stock_count.approve'))) {
         button_action('cancel', 'Cancel counting session', true);
-    }echo '</form>';
+    }
+    echo '</form>';
 } elseif (isset($_GET['new'])) {
         require_permission('stock_count.manage');
         echo '<form method="post" class="panel">' . csrf_field() . submission_field('COUNT') . '<div class="form-grid">';
@@ -101,6 +91,21 @@ if ($c) {
         dialog_link($base . '?new=1', 'Start counting session', 'btn btn-primary');
         echo '</div>';
     }
-    table_html(['count_no' => 'Count','warehouse' => 'Warehouse','count_date' => 'Count date','status' => 'Status'], rows('SELECT c.id,c.count_no,w.name warehouse,c.count_date,c.status FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id ORDER BY c.id DESC' . page_limit()), fn ($r) => dialog_link($base . '?id=' . $r['id'],'Open count'));
+    $counts = rows('SELECT c.id,c.count_no,w.name warehouse,c.count_date,c.status,
+        (SELECT COUNT(DISTINCT material_id) FROM stock_count_items WHERE stock_count_id=c.id) total_items,
+        (SELECT COUNT(DISTINCT material_id) FROM stock_count_items WHERE stock_count_id=c.id AND counted_qty IS NULL) open_items
+        FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id ORDER BY c.id DESC' . page_limit());
+    foreach ($counts as &$count) {
+        $total = (int)$count['total_items'];
+        $recorded = $total - (int)$count['open_items'];
+        $count['progress'] = $total > 0 ? $recorded . ' / ' . $total . ' materials' : '—';
+    }
+    unset($count);
+    table_html(
+        ['count_no' => 'Count', 'warehouse' => 'Warehouse', 'count_date' => 'Date', 'status' => 'Status', 'progress' => 'Progress'],
+        $counts,
+        fn ($r) => dialog_link($base . '?id=' . $r['id'], 'Open count')
+    );
     pager((int)scalar('SELECT COUNT(*) FROM stock_counts'));
-}layout_end();
+}
+layout_end();

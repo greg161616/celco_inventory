@@ -106,12 +106,12 @@ if ($format!=='html') {
 }
 layout_start($line ? $title : 'Monthly workbooks','reports');
 if ($line===null) {
-    echo '<form method="get" class="panel form-grid">';
+    echo '<form method="get" class="panel form-grid" data-live-filters>';
     if (count($ids)>1) field('snapshot','Workbook edition',$id,'select',array_combine($ids,$ids),true);
     else echo '<input type="hidden" name="snapshot" value="'.e($id).'">';
     field('view','Worksheet or register',$view,'select',$options,true);
     field('q','Search this selection',$query);
-    echo '<div><button class="btn btn-primary">Show records</button></div></form>';
+    echo '<div><button class="btn btn-primary">Show records</button></div></form><div data-filter-results>';
     echo '<h2>'.e($title.' · '.$period).'</h2>';
     if ($view==='overview') {
         $office=$snapshot['books']['office']['sheets'][0];
@@ -158,5 +158,8 @@ table_html($columns,array_slice($data,$line ? 0 : (page_num()-1)*25,$line ? null
     }
     dialog_link($url(['view'=>$record['_view'], 'line'=>$record['_line'], 'from'=>$view, 'q'=>$query, 'page'=>page_num()]), 'Open');
 });
-if (!$line) pager(count($data));
+if (!$line) {
+    pager(count($data));
+    echo '</div>';
+}
 layout_end();

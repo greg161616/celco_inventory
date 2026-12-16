@@ -63,20 +63,36 @@ post_action(function () use ($fields, $user, $currencyOptions) {
     });
 }, 'modules/settings/index.php');
 layout_start('System settings', 'settings');
-echo '<form class="panel" method="post" enctype="multipart/form-data">' . csrf_field() . '<div class="form-grid">';
-foreach ($fields as $key => [$label,$default]) {
-    $value = setting($key, $default);
-    if ($key === 'low_stock_alerts') {
-        field($key, $label, $value, 'select', [1 => 'Enabled',0 => 'Disabled'], true);
-    } elseif ($key === 'default_warehouse') {
-        field($key, $label, $value, 'select', options_for('warehouses'));
-    } elseif ($key === 'currency') {
-        field($key, $label, $value, 'select', $currencyOptions, true);
-    } else {
-        field($key,$label,$value);
+$settingGroups = [
+    'Company'         => ['company_name','system_name','company_address','contact_details','company_logo'],
+    'Inventory'       => ['default_warehouse','currency','low_stock_alerts'],
+    'Security'        => ['session_timeout'],
+    'Documents'       => array_filter(array_keys($fields), fn ($k) => str_starts_with($k, 'prefix_')),
+    'Reports'         => ['timezone','report_footer','report_signatories'],
+];
+echo '<form class="panel" method="post" enctype="multipart/form-data">' . csrf_field();
+foreach ($settingGroups as $groupLabel => $groupKeys) {
+    echo '<h2>' . e($groupLabel) . '</h2><div class="form-grid">';
+    foreach ($groupKeys as $key) {
+        if ($key === 'company_logo') {
+            echo '<label class="field">Company logo <input type="file" name="logo" accept="image/png,image/jpeg"></label>';
+            continue;
+        }
+        if (!isset($fields[$key])) continue;
+        [$label, $default] = $fields[$key];
+        $value = setting($key, $default);
+        if ($key === 'low_stock_alerts') {
+            field($key, $label, $value, 'select', [1 => 'Enabled', 0 => 'Disabled'], true);
+        } elseif ($key === 'default_warehouse') {
+            field($key, $label, $value, 'select', options_for('warehouses'));
+        } elseif ($key === 'currency') {
+            field($key, $label, $value, 'select', $currencyOptions, true);
+        } else {
+            field($key, $label, $value);
+        }
     }
+    echo '</div>';
 }
-echo '<label class="field">Company logo <input type="file" name="logo" accept="image/png,image/jpeg"></label></div>';
-button_action('save','Save settings',true);
+button_action('save', 'Save settings', true);
 echo '</form>';
 layout_end();

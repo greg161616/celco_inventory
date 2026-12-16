@@ -1,7 +1,4 @@
 (() => {
-  const materialRequests = new WeakMap();
-  const reportFilterTimers = new WeakMap();
-
   function fieldId(name) {
     return 'field-' + name.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
   }
@@ -40,103 +37,6 @@
     return control;
   }
 
-  function refreshMaterials(form, {delay = 0, page = null, trigger = null} = {}) {
-    const previous = materialRequests.get(form);
-    if (previous) {
-      clearTimeout(previous.timer);
-      previous.controller.abort();
-    }
-    const controller = new AbortController();
-    const results = form.parentElement.querySelector('[data-material-results]');
-    const url = new URL(form.action);
-    for (const [key, value] of new FormData(form)) {
-      if (value !== '') url.searchParams.set(key, value);
-    }
-    if (page) url.searchParams.set('page', page);
-    results.setAttribute('aria-busy', 'true');
-
-    async function update() {
-      try {
-        const response = await window.CelcoFeedback.request(url, {signal: controller.signal});
-        const html = await response.text();
-        if (controller.signal.aborted || !form.isConnected) return;
-        const documentResult = new DOMParser().parseFromString(html, 'text/html');
-        const next = documentResult.querySelector('[data-material-results]');
-        if (!response.ok || !next) {
-          throw new Error(documentResult.querySelector('main p')?.textContent || 'Could not load materials. Try again.');
-        }
-        // Pager links are relative to the catalog, including when it is open inside a dialog.
-        next.querySelectorAll('a[href]').forEach(link => {
-          link.href = new URL(link.getAttribute('href'), url).href;
-        });
-        const restoreFocus = trigger && document.activeElement === trigger && results.contains(trigger);
-        results.replaceChildren(...Array.from(next.children));
-        form.parentElement.querySelector('[data-material-count]').textContent = results.querySelector('.pagination-bar small').textContent;
-        const dialog = form.closest('.record-dialog');
-        if (dialog) dialog.dataset.url = url.href;
-        else history.replaceState(history.state, '', url);
-        if (restoreFocus) {
-          const replacement = Array.from(results.querySelectorAll('a')).find(link => link.href === trigger.href);
-          (replacement || form.elements.q).focus({preventScroll: true});
-        }
-      } catch (error) {
-        if (!controller.signal.aborted && form.isConnected) window.CelcoFeedback.report(error);
-      } finally {
-        if (!controller.signal.aborted) {
-          materialRequests.delete(form);
-          results.removeAttribute('aria-busy');
-        }
-      }
-    }
-    const timer = setTimeout(update, delay);
-    materialRequests.set(form, {controller, timer});
-  }
-
-  document.addEventListener('input', event => {
-    if (!event.isComposing && event.target.matches('[data-material-filters] input[name="q"]')) {
-      refreshMaterials(event.target.form, {delay: 250});
-    }
-    if (!event.isComposing && event.target.matches('[data-report-filters] input[name="q"]')) {
-      clearTimeout(reportFilterTimers.get(event.target.form));
-      const timer = setTimeout(() => { if (event.target.isConnected) event.target.form.requestSubmit(); }, 350);
-      reportFilterTimers.set(event.target.form, timer);
-    }
-  });
-  document.addEventListener('change', event => {
-    if (event.target.matches('[data-material-filters] select')) refreshMaterials(event.target.form);
-    if (event.target.matches('[data-report-filters] select')) {
-      const form = event.target.form;
-      const month = form.elements.month?.value ?? '';
-      const year = form.elements.year?.value ?? '';
-      if ((month === '' && year === '') || (month !== '' && year !== '')) {
-        form.requestSubmit();
-      }
-    }
-  });
-  document.addEventListener('click', event => {
-    const clear = event.target.closest('[data-clear-material-search]');
-    if (clear) {
-      const form = clear.closest('[data-material-filters]');
-      if (!form) return;
-      form.elements.q.value = '';
-      refreshMaterials(form);
-      return;
-    }
-    const link = event.target.closest('[data-material-results] .pagination-bar a[href]');
-    if (!link || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    const form = link.closest('.record-content,main')?.querySelector('[data-material-filters]');
-    if (!form) return;
-    event.preventDefault();
-    const url = new URL(link.href);
-    refreshMaterials(form, {page: url.searchParams.get('page'), trigger: link});
-  });
-  document.addEventListener('submit', event => {
-    if (event.target.matches('[data-material-filters]')) {
-      event.preventDefault();
-      refreshMaterials(event.target);
-    }
-  });
-
   function updateInstallationField(line) {
     const field = line.querySelector('[name$="[installation_name]"]');
     if (!field) return;
@@ -161,82 +61,117 @@
     const requisitionWarehouse = form.hasAttribute('data-requisition-form') ? form.elements.warehouse_id : null;
     const requisitionSupplyType = form.hasAttribute('data-requisition-form') ? form.elements.supply_type : null;
     const stockLocations = JSON.parse(materialTemplate.dataset.stockLocations || 'null');
-    const requestLinesByMaterial = new Map();
-    let requestWarehouse = '';
+    const issue = form.dataset.transaction === 'ISSUE';
+    const sourceFilter = ['ISSUE','TRANSFER','DISPOSAL'].includes(form.dataset.transaction)
+      ? form.elements.source_warehouse_id : null;
     const materialPickerPanel = form.querySelector('[data-material-picker]');
     const materialDetailsPanel = form.querySelector('[data-material-details]');
     const materialSavePanel = form.querySelector('[data-material-save]');
     const materialCount = form.querySelector('[data-material-count]');
+    let materialMatches = null;
     materialTemplate.removeAttribute('data-stock-locations');
     const stockRequests = new WeakMap();
     if (materialWizard) lines.replaceChildren();
 
-    function materialChoices() {
-      return Array.from(form.querySelectorAll('[data-material-choice]'));
-    }
+    const typeButtons = Array.from(form.querySelectorAll('[data-material-type]'));
+    const choices = Array.from(form.querySelectorAll('[data-material-choice]'));
+    let activeType = choices.find(input => input.checked)?.dataset.supplyType;
 
     function updateMaterialCount() {
       if (!materialCount) return;
-      const selected = materialChoices().filter(input => input.checked).length;
-      const visible = form.querySelectorAll('[data-material-option]:not([hidden])').length;
-      const proceed = materialPickerPanel?.querySelector('[data-material-proceed]');
-      if (returnWizard) {
-        materialCount.textContent = selected
-          ? selected + ' issued line' + (selected === 1 ? '' : 's') + ' selected.'
-          : visible ? 'Select one or more issued lines to return.' : 'No issued materials are available to return.';
+      const selected = choices.filter(input => input.checked);
+      const total = selected.length;
+      materialPickerPanel.querySelector('[data-material-proceed]').disabled = !total;
+      if (requisitionSupplyType) {
+        const visible = choices.some(input => !input.closest('[hidden]'));
+        materialCount.textContent = total ? total + ' material' + (total === 1 ? '' : 's') + ' selected.'
+          : !requisitionSupplyType.value ? 'Select a supply type before choosing materials.'
+          : visible ? 'Select one or more materials.' : materialMatches ? 'No matching materials in this selection.' : 'No eligible materials in this warehouse.';
         return;
       }
-      if (requisitionSupplyType) {
-        proceed.disabled = !requisitionSupplyType.value || selected === 0;
+      if (!total) {
+        materialCount.textContent = returnWizard ? 'Select issued lines to return.' : 'Select one or more materials.';
+        return;
       }
-      materialCount.textContent = selected
-        ? selected + ' material' + (selected === 1 ? '' : 's') + ' selected.'
-        : requisitionSupplyType && !requisitionSupplyType.value ? 'Select a supply type before choosing materials.'
-        : visible ? 'Select one or more materials.' : requisitionWarehouse ? 'No materials with GOOD stock in the selected warehouse.' : 'No materials available.';
+      const unit = returnWizard ? 'issued line' : 'item';
+      const summary = total + ' ' + unit + (total === 1 ? '' : 's') + ' selected';
+      const fieldCount = selected.filter(input => input.dataset.supplyType === 'Field Materials').length;
+      materialCount.textContent = summary + ' · ' + fieldCount + ' field · ' + (total - fieldCount) + ' office';
     }
 
-    function filterMaterialChoices() {
+    function filterMaterialChoices(preferAvailable = false) {
       if (!materialWizard || !materialPickerPanel || materialPickerPanel.hidden) return;
-      const warehouse = requisitionWarehouse?.value || '';
-      const supplyType = requisitionSupplyType?.value || '';
-      for (const input of materialChoices()) {
+      const warehouse = requisitionWarehouse?.value || sourceFilter?.value || '';
+      const query = materialMatches && materialPickerPanel.querySelector('[data-material-search]').value.trim().toLocaleLowerCase();
+      const totals = new Map();
+      for (const input of choices) {
+        const option = input.closest('[data-material-option]');
+        const issueGroup = option.closest('[data-issuance-group]');
         const locations = JSON.parse(input.dataset.stockLocations || '[]');
-        const available = (!requisitionSupplyType || !!supplyType)
-          && (!requisitionSupplyType || input.dataset.supplyType === supplyType)
-          && (!warehouse || locations.some(([id]) => id === warehouse));
-        input.closest('[data-material-option]').hidden = !available;
-        if (!available) input.checked = false;
+        const stock = warehouse && locations.find(([id]) => id === warehouse);
+        input.disabled = !!issueGroup?.hidden || (!!warehouse && !stock)
+          || (!!requisitionSupplyType && input.dataset.supplyType !== requisitionSupplyType.value);
+        if (input.disabled) input.checked = false;
+        if (issue || requisitionWarehouse) {
+          const unit = input.dataset.unit;
+          option.querySelector('small').textContent = stock ? stock[2] + ' ' + unit + ' available' : unit;
+        }
+        const id = input.dataset.returnMaterialId || input.value;
+        const returnText = issueGroup && (issueGroup.querySelector('[data-issuance-number]').textContent + ' ' + option.textContent);
+        const matches = !materialMatches || materialMatches.has(id) || (returnText && returnText.toLocaleLowerCase().includes(query));
+        option.hidden = input.disabled || !matches;
+        if (!option.hidden) {
+          const type = input.dataset.supplyType;
+          totals.set(type, (totals.get(type) || 0) + 1);
+        }
       }
+      if (typeButtons.length) updateSupplyGroups(totals, preferAvailable);
       updateMaterialCount();
+    }
+
+    function updateSupplyGroups(totals, preferAvailable) {
+      if (!activeType || (preferAvailable && !totals.has(activeType) && !materialMatches)) {
+        const first = typeButtons.find(button => totals.has(button.dataset.materialType)) || typeButtons[0];
+        activeType = first.dataset.materialType;
+      }
+      for (const button of typeButtons) {
+        const type = button.dataset.materialType;
+        button.setAttribute('aria-pressed', String(type === activeType));
+        button.querySelector('[data-type-total]').textContent = totals.get(type) || 0;
+      }
+      // Switching groups changes only visibility. Keep picks from both groups.
+      for (const input of choices) {
+        if (input.dataset.supplyType !== activeType) input.closest('[data-material-option]').hidden = true;
+      }
+      const empty = materialPickerPanel.querySelector('[data-material-empty]');
+      empty.hidden = totals.has(activeType);
+      materialPickerPanel.querySelector('[data-material-choice-list]').hidden = !empty.hidden;
+      if (!empty.hidden) {
+        const reason = materialMatches ? 'No matching items in this group.'
+          : returnWizard ? 'No returnable items in this group.'
+          : sourceFilter?.value ? 'No eligible items in this group at this warehouse.' : 'No items in this group.';
+        empty.textContent = reason + (totals.size ? ' Try the other supply type.' : '');
+      }
+    }
+
+    for (const button of typeButtons) {
+      button.addEventListener('click', () => {
+        const nextType = button.dataset.materialType;
+        if (nextType === activeType) return;
+        activeType = nextType;
+        filterMaterialChoices();
+        const list = materialPickerPanel.querySelector('[data-material-choice-list]');
+        list.scrollTop = 0;
+        window.CelcoUI.motion(list.hidden ? materialPickerPanel.querySelector('[data-material-empty]') : list);
+      });
     }
 
     function showMaterialDetails() {
       materialPickerPanel.hidden = true;
       materialDetailsPanel.hidden = false;
       materialSavePanel.hidden = false;
+      window.CelcoUI.motion(materialDetailsPanel);
       materialDetailsPanel.querySelector('[name$="[quantity]"]')?.focus();
-    }
-
-    function ensureMaterialChoice(item) {
-      const existing = materialChoices().find(input => input.value === String(item.material_id));
-      if (existing) return existing;
-      const option = document.createElement('label');
-      option.className = 'material-choice-option';
-      option.dataset.materialOption = '';
-      const checkbox = document.createElement('input');
-      checkbox.type = 'checkbox';
-      checkbox.value = item.material_id;
-      checkbox.dataset.materialChoice = '';
-      checkbox.dataset.unit = item.unit || '';
-      const text = document.createElement('span');
-      const name = document.createElement('strong');
-      name.textContent = item.material;
-      const unit = document.createElement('small');
-      unit.textContent = item.unit || '';
-      text.append(name, unit);
-      option.append(checkbox, text);
-      materialPickerPanel.querySelector('[data-material-choice-list]').append(option);
-      return checkbox;
     }
 
     function filterMaterials(line) {
@@ -260,7 +195,9 @@
       filterMaterials(line);
       const material = line.querySelector(materialSelector);
       if ((!stockLocations || materialWizard) && !Array.from(material.options).some(option => option.value === String(item.material_id))) {
-        material.add(new Option(item.material, item.material_id));
+        const option = new Option(item.material, item.material_id);
+        option.dataset.unit = item.unit || '';
+        material.add(option);
       }
       material.value = item.material_id;
       if (material.value) {
@@ -280,9 +217,17 @@
         el.id = fieldId(el.name);
         setFieldError(el, formErrors[el.name]);
       });
+      for (const group of line.querySelectorAll('.condition-btn-group-field')) {
+        const hidden = group.querySelector('input');
+        group.querySelector('.condition-btn-group').id = hidden.id + '-group';
+        group.querySelectorAll('button').forEach(button => { button.dataset.conditionTarget = hidden.id; });
+      }
       const sourceWarehouse = form.elements.source_warehouse_id;
       const lineSourceWarehouse = line.querySelector('[name$="[from_warehouse_id]"]');
       if (sourceWarehouse && lineSourceWarehouse) lineSourceWarehouse.value = sourceWarehouse.value;
+      const returnWarehouse = form.elements.return_warehouse_id;
+      const lineDestWarehouse = line.querySelector('[name$="[to_warehouse_id]"]');
+      if (returnWarehouse && lineDestWarehouse) lineDestWarehouse.value = returnWarehouse.value;
       next = Math.max(next, index + 1);
       lines.append(line);
       filterMaterials(line);
@@ -306,6 +251,7 @@
       updateMaterialLineRemoveButtons();
       if (materialWizard) {
         line.dataset.materialExtraLine = '';
+        window.CelcoUI.motion(line);
         line.querySelector('legend').textContent = 'Additional material line';
         const destination = line.querySelector('[name$="[to_warehouse_id]"]');
         if (destination && form.elements.warehouse_id) destination.value = form.elements.warehouse_id.value;
@@ -335,13 +281,14 @@
               return key === selectionKey;
             });
             if (!stillSelected) {
-              const choice = materialChoices().find(input => input.value === selectionKey);
+              const choice = choices.find(input => input.value === selectionKey);
               if (choice) choice.checked = false;
             }
             if (!lines.children.length && !form.hasAttribute('data-edit-posted') && !form.hasAttribute('data-request-linked')) {
               materialDetailsPanel.hidden = true;
               materialSavePanel.hidden = true;
               materialPickerPanel.hidden = false;
+              filterMaterialChoices();
               materialPickerPanel.querySelector('[data-material-search]')?.focus();
             }
             updateMaterialCount();
@@ -355,7 +302,11 @@
       if (serial) {
         const target = serial.closest('[data-line]').querySelector('[name$="[serials]"]');
         const current = target.value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
-        if (!current.includes(serial.dataset.addSerial)) target.value = [...current, serial.dataset.addSerial].join('\n');
+        if (!current.some(value => value.toLowerCase() === serial.dataset.addSerial.toLowerCase())) {
+          target.value = [...current, serial.dataset.addSerial].join('\n');
+          target.dispatchEvent(new Event('input', {bubbles:true}));
+          window.CelcoUI.motion(target, 'scan');
+        }
       }
     });
     async function lookup(params, signal) {
@@ -367,12 +318,210 @@
       return body.data;
     }
 
+    // ── Return wizard — issue-select step ────────────────────────────────────
+    if (returnWizard) {
+      const issueSelectPanel = form.querySelector('[data-issue-select]');
+      const issueList = form.querySelector('[data-issue-list]');
+      const issueSearch = form.querySelector('[data-issue-search]');
+      const returnMaterialsPicker = form.querySelector('[data-return-materials-picker]');
+      const headerHeading = form.querySelector('[data-return-header-heading]');
+      const headerFields = form.querySelector('[data-return-header-fields]');
+      let issueSearchTimer = null;
+      let issueController = null;
+
+      function esc(str) {
+        return String(str ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+      }
+
+      function renderIssueList(issues) {
+        issueList.replaceChildren();
+        if (!issues.length) {
+          issueList.innerHTML = '<p class="empty-state"><i class="bi bi-inbox" aria-hidden="true"></i> No returnable issuances found.</p>';
+          return;
+        }
+        for (const issue of issues) {
+          const item = document.createElement('div');
+          item.className = 'issue-select-item';
+          item.setAttribute('role', 'listitem');
+          item.dataset.issueId = issue.id;
+          item.dataset.issueDocNo = issue.document_no;
+          item.dataset.issueDepartmentId = issue.department_id ?? '';
+          item.dataset.issueEmployeeId = issue.recipient_employee_id ?? '';
+          item.dataset.issueProjectId = issue.project_id ?? '';
+          item.dataset.issueWarehouseId = issue.warehouse_id ?? '';
+          item.dataset.issueEmployee = issue.employee ?? '';
+          item.dataset.issueDepartment = issue.department ?? '';
+          item.dataset.issueProject = issue.project ?? '';
+          const meta = [issue.department, issue.employee, issue.project, issue.document_date].filter(Boolean).join(' · ');
+          item.innerHTML =
+            `<div><strong>${esc(issue.document_no)}</strong>` +
+            `<small>${esc(meta)} — ${esc(String(issue.material_count))} material(s)</small></div>` +
+            `<button type="button" class="btn btn-primary btn-sm">Select</button>`;
+          issueList.append(item);
+        }
+      }
+
+      async function loadIssues(q = '') {
+        if (issueController) issueController.abort();
+        const controller = new AbortController();
+        issueController = controller;
+        issueList.setAttribute('aria-busy', 'true');
+        try {
+          const data = await lookup({kind:'issue', q}, controller.signal);
+          if (!controller.signal.aborted && form.isConnected) {
+            renderIssueList(data);
+            window.CelcoUI.motion(issueList);
+          }
+        } catch (err) {
+          if (!controller.signal.aborted && form.isConnected) {
+            issueList.innerHTML = `<p class="empty-state">${esc(err.message)}</p>`;
+          }
+        } finally {
+          if (issueController === controller) issueList.removeAttribute('aria-busy');
+        }
+      }
+
+      function selectIssue(item) {
+        // Populate the hidden header selects with data from the chosen issuance.
+        const deptSelect = form.elements.department_id;
+        const empSelect = form.elements.recipient_employee_id;
+        const projSelect = form.elements.project_id;
+        if (deptSelect) deptSelect.value = item.dataset.issueDepartmentId;
+        if (empSelect) empSelect.value = item.dataset.issueEmployeeId;
+        if (projSelect) projSelect.value = item.dataset.issueProjectId;
+        // Auto-select the destination warehouse from the issue's source warehouse.
+        const whSelect = form.elements.return_warehouse_id;
+        if (whSelect && item.dataset.issueWarehouseId) {
+          whSelect.value = item.dataset.issueWarehouseId;
+          // Sync into any already-rendered line hidden fields.
+          lines.querySelectorAll('[name$="[to_warehouse_id]"]').forEach(f => { f.value = whSelect.value; });
+        }
+
+        // Show or update the selected-issue banner above the material list.
+        let banner = form.querySelector('[data-selected-issue-banner]');
+        if (!banner) {
+          banner = document.createElement('div');
+          banner.className = 'selected-issue-banner';
+          banner.dataset.selectedIssueBanner = '';
+          const strong = document.createElement('strong');
+          const changeBtn = document.createElement('button');
+          changeBtn.type = 'button';
+          changeBtn.className = 'btn btn-outline-primary btn-sm';
+          changeBtn.textContent = 'Change issuance';
+          changeBtn.addEventListener('click', () => {
+            issueSelectPanel.hidden = false;
+            if (returnMaterialsPicker) returnMaterialsPicker.hidden = true;
+            if (materialDetailsPanel) materialDetailsPanel.hidden = true;
+            if (materialSavePanel) materialSavePanel.hidden = true;
+            if (headerHeading) headerHeading.hidden = true;
+            if (headerFields) headerFields.hidden = true;
+            banner.remove();
+            choices.forEach(ch => { ch.checked = false; });
+            lines.replaceChildren();
+            next = 0;
+            updateMaterialCount();
+          });
+          banner.append(strong, changeBtn);
+          issueSelectPanel.after(banner);
+        }
+        const summary = [item.dataset.issueDepartment, item.dataset.issueEmployee].filter(Boolean).join(', ');
+        banner.querySelector('strong').textContent =
+          'Returning from: ' + item.dataset.issueDocNo + (summary ? ' — ' + summary : '');
+
+        // Filter the material-choice-list groups to only show lines from this issuance.
+        const chosenDocNo = item.dataset.issueDocNo;
+        form.querySelectorAll('[data-issuance-group]').forEach(group => {
+          const groupDocNo = group.querySelector('[data-issuance-number]')
+            ?.textContent?.replace(/^Issuance\s+/, '').trim();
+          group.hidden = groupDocNo !== chosenDocNo;
+        });
+
+        issueSelectPanel.hidden = true;
+        if (returnMaterialsPicker) returnMaterialsPicker.hidden = false;
+        if (headerHeading) headerHeading.hidden = false;
+        if (headerFields) headerFields.hidden = false;
+        activeType = null;
+        const search = materialPickerPanel.querySelector('[data-material-search]');
+        search.value = '';
+        search.dispatchEvent(new Event('input', {bubbles:true}));
+      }
+
+      issueList.addEventListener('click', event => {
+        const item = event.target.closest('.issue-select-item');
+        if (item) selectIssue(item);
+      });
+
+      if (issueSearch) {
+        issueSearch.addEventListener('input', () => {
+          clearTimeout(issueSearchTimer);
+          issueController?.abort();
+          issueSearchTimer = setTimeout(() => { if (form.isConnected) loadIssues(issueSearch.value.trim()); }, 280);
+        });
+      }
+
+      loadIssues();
+    }
+    // ─────────────────────────────────────────────────────────────────────────
+
+    // Damaged-material condition warning on return forms
+    if (returnWizard) {
+      form.addEventListener('change', event => {
+        if (!event.target.matches('[name$="[to_condition]"]')) return;
+        const line = event.target.closest('[data-line]');
+        if (!line) return;
+        const warning = line.querySelector('[data-damaged-warning]');
+        if (!warning) return;
+        // Show when condition is NOT Good — the user has already chosen a damaged condition.
+        // Hide when Good (the default) to keep the form clean.
+        warning.hidden = event.target.value === 'GOOD';
+      });
+    }
+
+    function previewIssue(line) {
+      if (!issue || form.hasAttribute('data-edit-posted')) return;
+      const field = line.querySelector('[name$="[quantity]"]');
+      const defer = line.querySelector('[data-defer]')?.checked;
+      const info = line.querySelector('[data-stock-info]');
+      let preview = info.querySelector('[data-issue-preview]');
+      if (!preview) {
+        preview = document.createElement('div');
+        preview.dataset.issuePreview = '';
+        info.append(preview);
+      }
+      const qty = Number(field.value);
+      const available = Number(line.dataset.available);
+      const open = Number(line.dataset.remaining);
+      const unit = line.querySelector(materialSelector).selectedOptions[0]?.dataset.unit || '';
+      const rounded = n => (Math.round(n * 100) / 100) + ' ' + unit;
+      const valid = qty > 0 && Number.isFinite(qty);
+      const messages = [];
+      if (defer) messages.push('This line will stay open on the request.');
+      else {
+        if (Number.isFinite(open)) messages.push(valid && qty <= open && qty <= available ? rounded(open - qty) + ' still needed' : rounded(open) + ' open on request');
+        if (valid && qty > open) messages.push('Exceeds remaining approval');
+        if (valid && qty > available && available > 0) messages.push('Issue up to ' + rounded(Math.min(available, Number.isFinite(open) ? open : available)));
+        if (valid && Number.isFinite(available)) messages.push(qty > available ? 'Short by ' + rounded(qty - available) : rounded(available - qty) + ' after issue');
+      }
+      preview.classList.toggle('stock-level-low', !defer && (qty > available || qty > open));
+      const description = messages.join(' · ');
+      if (description !== preview.textContent) {
+        preview.textContent = description;
+        if (description) window.CelcoUI.motion(preview, 'quantity');
+      }
+    }
+
     function refreshStock(line) {
       stockRequests.get(line)?.abort();
       const picker = line.querySelector(materialSelector);
       const material = picker.value;
+      const serialField = line.querySelector('textarea[name$="[serials]"]');
+      if (serialField) {
+        serialField.closest('.field').hidden = picker.selectedOptions[0]?.dataset.tracked === '0' && !serialField.value;
+        window.CelcoOperations?.installScanner(serialField);
+      }
       const info = line.querySelector('[data-stock-info]');
       const serialOptions = line.querySelector('[data-serial-options]');
+      delete line.dataset.available;
       info.replaceChildren();
       serialOptions?.replaceChildren();
       if (!material) return;
@@ -393,7 +542,7 @@
         if (signal.aborted) return;
         const available = stock.filter(row => Number(row.quantity) > 0 && (!condition || row.stock_condition === condition));
         const heading = document.createElement('strong');
-        heading.textContent = 'Available stock';
+        heading.textContent = issue || requisitionWarehouse ? 'Available for issue' : 'Stock in this condition';
         info.replaceChildren(heading);
         for (const row of available) {
           const balance = document.createElement('div');
@@ -401,11 +550,18 @@
           info.append(balance);
         }
         if (!available.length) info.append(' · ' + ('0 ' + unit).trim());
+        const balance = info.textContent;
+        if (info.dataset.balance && info.dataset.balance !== balance) window.CelcoUI.motion(info, 'quantity');
+        info.dataset.balance = balance;
+        if (issue && warehouse) {
+          line.dataset.available = available[0]?.quantity || '0';
+          previewIssue(line);
+        }
       }).catch(error => {
         if (!signal.aborted) info.textContent = 'Could not load available stock. ' + error.message;
       });
 
-      if (serialOptions) {
+      if (serialOptions && !serialField?.closest('.field').hidden && form.dataset.transaction !== 'RECEIPT') {
         lookup({kind:'serial', material, warehouse:source?.value || ''}, signal).then(serials => {
           if (signal.aborted) return;
           for (const serial of serials) {
@@ -436,6 +592,12 @@
         if(!key || key==='material_id' || !(key in item)) continue;
         element.value=item[key] ?? '';
       }
+      for (const button of line.querySelectorAll('.condition-btn')) {
+        const active = button.dataset.conditionValue === button.closest('.condition-btn-group-field').querySelector('input').value;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      }
+      if (item.remaining_qty != null) line.dataset.remaining = item.remaining_qty;
       restoreMaterial(line, item);
       if (materialWizard) {
         const destination = line.querySelector('[name$="[to_warehouse_id]"]');
@@ -445,28 +607,93 @@
     });
     updateMaterialLineRemoveButtons();
     if (materialWizard) {
-      filterMaterialChoices();
-      updateMaterialCount();
+      filterMaterialChoices(true);
       if (prefill.length) showMaterialDetails();
+      let searchTimer;
+      let searchController;
+      function cancelSearch() {
+        clearTimeout(searchTimer);
+        searchController?.abort();
+        materialPickerPanel.removeAttribute('aria-busy');
+      }
+      function scanCode(input) {
+        const code = input.value.trim().toLowerCase();
+        if (!code) return;
+        cancelSearch();
+        materialMatches = null;
+        filterMaterialChoices();
+        const matches = choices.filter(choice => !choice.disabled && choice.dataset.code?.toLowerCase() === code);
+        const scannedType = matches[0]?.dataset.supplyType;
+        if (typeButtons.length && scannedType && scannedType !== activeType) {
+          activeType = scannedType;
+          filterMaterialChoices();
+        }
+        if (matches.length !== 1) {
+          input.dispatchEvent(new Event('input', {bubbles:true}));
+          materialCount.textContent = matches.length ? 'Several lines have this code. Choose the intended line.' : 'No exact eligible code. Check the search results.';
+          input.select();
+          return;
+        }
+        const choice = matches[0];
+        const existing = choice.checked;
+        choice.checked = true;
+        input.value = '';
+        updateMaterialCount();
+        materialCount.textContent += ' ' + choice.dataset.code + (existing ? ' already selected.' : ' added.');
+        const option = choice.closest('[data-material-option]');
+        option.scrollIntoView({block:'nearest'});
+        window.CelcoUI.motion(option, 'scan');
+        choice.dispatchEvent(new Event('input', {bubbles:true}));
+        input.focus({preventScroll:true});
+      }
+      materialPickerPanel.addEventListener('celco:scan', event => scanCode(event.target));
+      materialPickerPanel.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && !event.isComposing && event.target.matches('[data-material-search]')) {
+          event.preventDefault();
+          scanCode(event.target);
+        }
+      });
       materialPickerPanel.addEventListener('input', event => {
         if (!event.target.matches('[data-material-search]')) return;
-        const query = event.target.value.trim().toLocaleLowerCase();
-        form.querySelectorAll('[data-material-option]').forEach(option => {
-          const issue = option.closest('[data-issuance-group]');
-          const issueNumber = issue?.querySelector('[data-issuance-number]')?.textContent || '';
-          option.hidden = !(issueNumber + ' ' + option.textContent).toLocaleLowerCase().includes(query);
-        });
+        cancelSearch();
+        if (event.isComposing) return;
+        const query = event.target.value.trim();
+        if (!query) {
+          materialMatches = null;
+          filterMaterialChoices();
+          return;
+        }
+        const controller = new AbortController();
+        searchController = controller;
+        searchTimer = setTimeout(async () => {
+          if (!form.isConnected) return;
+          materialPickerPanel.setAttribute('aria-busy', 'true');
+          try {
+            const ids = await lookup({kind: 'material-choice', q: query}, controller.signal);
+            if (controller.signal.aborted || !form.isConnected) return;
+            materialMatches = new Set(ids.map(String));
+            filterMaterialChoices();
+            window.CelcoUI.motion(materialPickerPanel.querySelector('[data-material-choice-list]'));
+          } catch (error) {
+            if (!controller.signal.aborted && form.isConnected) materialCount.textContent = error.message;
+          } finally {
+            if (searchController === controller) materialPickerPanel.removeAttribute('aria-busy');
+          }
+        }, 250);
       });
       materialPickerPanel.addEventListener('change', event => {
-        if (event.target.matches('[data-material-choice]')) updateMaterialCount();
+        if (event.target.matches('[data-material-choice]')) {
+          updateMaterialCount();
+          window.CelcoUI.motion(event.target, 'select');
+          window.CelcoUI.motion(materialCount);
+        }
       });
-      if ((form.dataset.requestId || form.hasAttribute('data-request-linked')) && addLineButton) addLineButton.hidden = true;
-      if (form.dataset.requestId) {
-        materialPickerPanel.querySelector('[data-material-proceed]').disabled = true;
-        materialCount.textContent = 'Loading approved request materials…';
-      }
+      if (form.hasAttribute('data-request-linked') && addLineButton) addLineButton.hidden = true;
+      form.addEventListener('keydown', event => {
+        if (event.key === 'Enter' && event.target.matches('[data-material-search],[data-issue-search]')) event.preventDefault();
+      });
       materialPickerPanel.querySelector('[data-material-proceed]').addEventListener('click', () => {
-        const selected = materialChoices().filter(input => input.checked);
+        const selected = choices.filter(input => input.checked);
         if (!selected.length) {
           materialCount.textContent = 'Select at least one material before proceeding.';
           window.CelcoFeedback.show(materialCount.textContent);
@@ -488,23 +715,9 @@
           } else {
             material.value = selectedMaterialId;
           }
-          const requestLine = requestLinesByMaterial.get(input.value);
-          if (requestLine) {
-            const material = line.querySelector(materialSelector);
-            if (!material.selectedOptions[0]?.value) {
-              const option = new Option(requestLine.material, requestLine.material_id);
-              option.dataset.unit = requestLine.unit || '';
-              material.add(option);
-              material.value = requestLine.material_id;
-            }
-            line.querySelector('[name$="[requisition_item_id]"]').value = requestLine.requisition_item_id;
-            line.querySelector('[name$="[from_warehouse_id]"]').value = requestWarehouse;
-            line.querySelector('[name$="[quantity]"]').value = requestLine.remaining_qty;
-          }
           const destination = line.querySelector('[name$="[to_warehouse_id]"]');
           if (destination && form.elements.warehouse_id) destination.value = form.elements.warehouse_id.value;
           line.querySelector('legend').textContent = input.closest('[data-material-option]').querySelector('strong').textContent;
-          if (requestLine) restoreMaterial(line, requestLine);
           updateInstallationField(line);
           refreshStock(line);
         });
@@ -519,9 +732,11 @@
         materialDetailsPanel.hidden = true;
         materialSavePanel.hidden = true;
         filterMaterialChoices();
+        window.CelcoUI.motion(materialPickerPanel);
         materialPickerPanel.querySelector('[data-material-search]').focus();
       });
       form.addEventListener('submit', event => {
+        if (form.dataset.pendingSave) return;
         if (materialDetailsPanel.hidden || !lines.children.length) {
           event.preventDefault();
           window.CelcoFeedback.show('Select the materials and complete their line details before saving.');
@@ -532,57 +747,26 @@
     lines.querySelectorAll('[data-line]').forEach(updateInstallationField);
     if (form.querySelector('[data-installation-field]')) {
       form.addEventListener('submit', event => {
+        if (form.dataset.pendingSave) return;
         // Autofill can restore a material without firing its change event.
         lines.querySelectorAll('[data-line]').forEach(updateInstallationField);
         if (!form.reportValidity()) event.preventDefault();
       });
     }
-    async function loadRequest() {
-      if (!form.dataset.requestId) return;
-      const response = await fetch(form.dataset.requestUrl + '?id=' + encodeURIComponent(form.dataset.requestId));
-      const result = await response.json();
-      if (!response.ok || !result.success) throw Error(result.message);
-      const {header,lines: requested} = result.data;
-      for(const key of ['department_id','project_id']) form.elements[key].value=header[key] ?? '';
-      if (materialWizard) {
-        requestWarehouse = String(header.warehouse_id);
-        if (form.elements.source_warehouse_id) form.elements.source_warehouse_id.value = requestWarehouse;
-        const allowed = new Set();
-        requested.forEach(item => {
-          const materialId = String(item.material_id);
-          allowed.add(materialId);
-          requestLinesByMaterial.set(materialId, item);
-          const choice = ensureMaterialChoice(item);
-          choice.checked = true;
-          choice.closest('[data-material-option]').hidden = false;
-        });
-        for (const choice of materialChoices()) {
-          if (!allowed.has(choice.value)) {
-            choice.checked = false;
-            choice.closest('[data-material-option]').hidden = true;
-          }
-        }
-        updateMaterialCount();
-        const proceed = materialPickerPanel.querySelector('[data-material-proceed]');
-        proceed.disabled = requested.length === 0;
-        if (!requested.length) materialCount.textContent = 'This request has no remaining materials to issue.';
-        return;
+    form.addEventListener('input', event => {
+      if (event.target.matches('[name$="[quantity]"]')) previewIssue(event.target.closest('[data-line]'));
+    });
+    form.addEventListener('change', event => {
+      if (!event.target.matches('[data-defer]')) return;
+      const line = event.target.closest('[data-line]');
+      for (const field of line.querySelectorAll('input:not([type=hidden],[data-defer]),textarea')) {
+        field.disabled = event.target.checked;
       }
-      requested.forEach((item,index)=>{
-        if(index) form.querySelector('[data-add-line]').click();
-        const line=lines.lastElementChild;
-        line.querySelector('[name$="[requisition_item_id]"]').value=item.requisition_item_id;
-        line.querySelector('[name$="[from_warehouse_id]"]').value=header.warehouse_id;
-        line.querySelector('[name$="[quantity]"]').value=item.remaining_qty;
-        restoreMaterial(line, item);
-      });
-    }
-    loadRequest().catch(error=>{
-      if (materialCount) materialCount.textContent = error.message;
-      else window.CelcoUI.toast(error.message, 'danger');
+      previewIssue(line);
     });
     form.addEventListener('change', event => {
       if (event.target.matches('[name="source_warehouse_id"]')) {
+        filterMaterialChoices(true);
         for (const line of lines.querySelectorAll('[data-line]')) {
           const sourceWarehouse = line.querySelector('[name$="[from_warehouse_id]"]');
           if (sourceWarehouse) sourceWarehouse.value = event.target.value;
@@ -590,9 +774,14 @@
         }
         return;
       }
+      if (event.target.matches('[name="return_warehouse_id"]')) {
+        lines.querySelectorAll('[name$="[to_warehouse_id]"]').forEach(field => { field.value = event.target.value; });
+        lines.querySelectorAll('[data-line]').forEach(refreshStock);
+        return;
+      }
       if(event.target.matches('[name="warehouse_id"]')){
         lines.querySelectorAll('[name$="[to_warehouse_id]"]').forEach(field=>{field.value=event.target.value;});
-        filterMaterialChoices();
+        filterMaterialChoices(true);
         for (const line of lines.querySelectorAll('[data-line]')) {
           if (requisitionWarehouse) {
             filterMaterials(line);
@@ -625,6 +814,24 @@
     root.querySelectorAll('[data-lines-form]').forEach(initialize);
   }
 
+  // Condition button group — click handler
+  document.addEventListener('click', event => {
+    const btn = event.target.closest('.condition-btn[data-condition-value]');
+    if (!btn) return;
+    const hidden = btn.closest('.condition-btn-group-field')?.querySelector('input[type=hidden]');
+    if (!hidden) return;
+    // Update sibling buttons
+    const group = btn.closest('.condition-btn-group');
+    group?.querySelectorAll('.condition-btn').forEach(b => {
+      const active = b === btn;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    // Write value to hidden input and fire change so other listeners react
+    hidden.value = btn.dataset.conditionValue;
+    hidden.dispatchEvent(new Event('change', {bubbles: true}));
+  });
+
   document.addEventListener('input', event => {
     if (event.target.matches('.field input,.field select,.field textarea')) clearFieldError(event.target);
   });
@@ -632,7 +839,7 @@
     if (event.target.matches('.field input,.field select,.field textarea')) clearFieldError(event.target);
   });
 
-  window.CelcoForms = Object.freeze({init, refreshMaterials, markError});
+  window.CelcoForms = Object.freeze({init, markError});
   init();
   const firstInvalid = document.querySelector('[aria-invalid="true"]');
   if (firstInvalid) {

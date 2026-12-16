@@ -29,11 +29,35 @@ if ($section === 'roles') {
         }
         field('name', 'Role name', $r['name'] ?? '', 'text', [], true);
         field('description', 'Description', $r['description'] ?? '');
-        echo '</div><fieldset><legend>Granted permissions</legend><div class="form-grid">';
-        foreach (rows('SELECT id,code,description FROM permissions ORDER BY code') as $p) {
-            echo '<label><input type="checkbox" name="grants[]" value="' . e($p['id']) . '" ' . (in_array($p['id'], $grants) ? 'checked' : '') . '> ' . e($p['description']) . '</label>';
+        $permGroups = [
+            'Inventory'    => ['inventory.view','stock.receive','stock.issue','stock.return','stock.transfer','stock.adjust','stock.dispose','stock.reverse','stock_count.manage','stock_count.approve'],
+            'Requisitions' => ['requisition.create','requisition.approve'],
+            'Directories'  => ['materials.manage'],
+            'Reports'      => ['reports.view','audit.view'],
+            'Management'   => ['users.manage','settings.manage','dashboard.view'],
+        ];
+        $permByCode = array_column(rows('SELECT id,code,description FROM permissions ORDER BY code'), null, 'code');
+        echo '</div><fieldset class="perm-groups"><legend>Granted permissions</legend>';
+        foreach ($permGroups as $groupName => $codes) {
+            echo '<details class="perm-group" open><summary><strong>' . e($groupName) . '</strong></summary><div class="form-grid">';
+            foreach ($codes as $code) {
+                if (!isset($permByCode[$code])) continue;
+                $p = $permByCode[$code];
+                echo '<label><input type="checkbox" name="grants[]" value="' . e($p['id']) . '" ' . (in_array($p['id'], $grants) ? 'checked' : '') . '> ' . e($p['description'] ?: $p['code']) . '</label>';
+            }
+            echo '</div></details>';
         }
-        echo '</div></fieldset>';
+        // Any permissions not in the groups
+        $grouped = array_merge(...array_values($permGroups));
+        $remaining = array_filter($permByCode, fn ($p) => !in_array($p['code'], $grouped));
+        if ($remaining) {
+            echo '<details class="perm-group" open><summary><strong>Other</strong></summary><div class="form-grid">';
+            foreach ($remaining as $p) {
+                echo '<label><input type="checkbox" name="grants[]" value="' . e($p['id']) . '" ' . (in_array($p['id'], $grants) ? 'checked' : '') . '> ' . e($p['description'] ?: $p['code']) . '</label>';
+            }
+            echo '</div></details>';
+        }
+        echo '</fieldset>';
         button_action('save', 'Save role', true);
         echo '</form>';
     } else {
@@ -66,11 +90,17 @@ if ($section === 'roles') {
     echo '<div class="list-actions">';
     dialog_link($base . '?new=1', 'New account', 'btn btn-primary');
     echo '</div>';
-    echo '<form class="panel">';
+    echo '<form class="panel" method="get" data-live-filters>';
     field('q', 'Search accounts', $_GET['q'] ?? '');
-    echo '<button class="btn btn-light">Search</button></form>';
+    echo '<button class="btn btn-light">Search</button></form><div data-filter-results>';
     $q = '%' . string_value($_GET['q'] ?? '', 80, false) . '%';
-    table_html(['username' => 'Username','role' => 'Role','employee' => 'Employee','active' => 'Status','last_login_at' => 'Last sign-in'], rows("SELECT u.id,username,r.name role,e.full_name employee,IF(u.is_active,'Active','Inactive') active,last_login_at FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.id=u.employee_id WHERE username LIKE ? ORDER BY username" . page_limit(), [$q]), fn ($r) => dialog_link($base . '?id=' . $r['id'],'Manage'));
+    $userRows = rows("SELECT u.id,username,r.name role,e.full_name employee,u.is_active,IF(u.is_active,'Active','Inactive') active,last_login_at FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.id=u.employee_id WHERE username LIKE ? ORDER BY username" . page_limit(), [$q]);
+    table_html(
+        ['username' => 'Username', 'role' => 'Role', 'employee' => 'Employee', 'active' => 'Status', 'last_login_at' => 'Last sign-in'],
+        $userRows,
+        fn ($r) => dialog_link($base . '?id=' . $r['id'], 'Manage')
+    );
     pager((int)scalar('SELECT COUNT(*) FROM users WHERE username LIKE ?',[$q]));
+    echo '</div>';
 }
 layout_end();

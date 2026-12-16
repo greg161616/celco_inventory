@@ -108,6 +108,14 @@ function can_edit_stock_document(array $document, int $actor): bool
     $unlinkedCount = (int)scalar('SELECT COUNT(*) FROM stock_document_lines WHERE document_id=? AND requisition_item_id IS NULL', [$document['id']]);
     return $lineCount > 0 && $unlinkedCount === 0;
 }
+function request_issue_draft(int $request, ?int $exclude = null): ?array
+{
+    return row("SELECT d.id,d.document_no FROM stock_documents d
+        JOIN stock_document_lines l ON l.document_id=d.id JOIN requisition_items i ON i.id=l.requisition_item_id
+        WHERE i.requisition_id=? AND d.document_type='ISSUE' AND d.status='DRAFT' AND d.id<>?
+        ORDER BY d.id DESC LIMIT 1", [$request, $exclude ?? 0]);
+}
+
 function save_document(string $type, array $header, array $lines, int $actor, string $number, bool $countAdjustment = false, ?int $editId = null, bool $allowIncompleteIssueSerials = false, bool $editPosted = false): int
 {
     ensure(isset(DOCUMENT_PERMISSIONS[$type]) && $type !== 'REVERSAL', 'Invalid transaction type.');
@@ -133,6 +141,17 @@ function save_document(string $type, array $header, array $lines, int $actor, st
         }
         ensure(!$editId || is_array($before), 'Transaction not found.');
         ensure(count($lines) > 0 && (count($lines) <= 150 || ($countAdjustment && $type === 'ADJUSTMENT') || ($editPosted && count($lines) <= count($before[1]))), 'Add between one and 150 material lines.', 'lines[0][material_id]');
+        $deferredItems = [];
+        if ($type === 'ISSUE' && !$editPosted) {
+            foreach ($lines as $key => $input) {
+                if (empty($input['defer'])) continue;
+                $itemId = id_value($input['requisition_item_id'] ?? null);
+                ensure(!$editId || in_array((string)$itemId, $requiredRequestItems, true), 'Only linked request lines can be deferred.');
+                $deferredItems[] = (string)$itemId;
+                unset($lines[$key]);
+            }
+            ensure($lines !== [], 'Keep at least one material on this issue. The other lines can be issued later.');
+        }
         $original = $editPosted ? $before[0] : [];
         $header += $original;
         $employee = active_ref('employees', $header['recipient_employee_id'] ?? null, in_array($type, ['ISSUE','RETURN'], true), $original['recipient_employee_id'] ?? null, 'recipient_employee_id');
@@ -238,9 +257,16 @@ function save_document(string $type, array $header, array $lines, int $actor, st
             }
         }
         if ($requiredRequestItems) {
-            ensure(count($submittedRequestItems) === count($requiredRequestItems) && !array_diff($requiredRequestItems, $submittedRequestItems), 'Keep every approved request line in its issuance.', 'lines[0][requisition_item_id]');
+            $accounted = [...$submittedRequestItems, ...$deferredItems];
+            sort($accounted);
+            sort($requiredRequestItems);
+            ensure($accounted === $requiredRequestItems, 'Keep every approved request line linked or explicitly defer it.', 'lines[0][requisition_item_id]');
         }
         if ($requestId) {
+            if (!$editId && !$allowIncompleteIssueSerials) {
+                lock_rows('requisitions', [$requestId]);
+                ensure(!request_issue_draft((int)$requestId, $id), 'A draft already exists for this request. Open the existing draft from My work.');
+            }
             ensure(count($submittedRequestItems) === count($lines), 'Use separate documents for direct and requisition issues.', 'lines[0][requisition_item_id]');
         }
         if ($editPosted) {
@@ -378,15 +404,18 @@ function validate_posting_shape(string $type, array $line, string $fieldPrefix =
     ensure($type === 'ISSUE' || $line['requisition_item_id'] === null, 'Only an issuance can fulfill a request.', $fieldPrefix . '[requisition_item_id]');
     ensure($type === 'RETURN' || $line['return_of_line_id'] === null, 'Only a return can reference an issued line.', $fieldPrefix . '[material_id]');
 }
-function post_document(int $id, int $actor, ?string $expectedType = null): void
+function post_document(int $id, int $actor, ?string $expectedType = null, ?string $expectedVersion = null): void
 {
-    atomic(function () use ($id, $actor, $expectedType) {
+    atomic(function () use ($id, $actor, $expectedType, $expectedVersion) {
         $doc = row('SELECT * FROM stock_documents WHERE id=? FOR UPDATE', [$id]);
         ensure($doc && (!$expectedType || $doc['document_type'] === $expectedType), 'Document not found in this module.');
         if ($doc['status'] === 'POSTED') {
             return;
         }
         ensure($doc['status'] === 'DRAFT', 'Only a draft can be posted.');
+        if ($expectedVersion !== null) {
+            ensure(hash_equals(draft_version($id), $expectedVersion), 'The draft changed during review. Reopen it to confirm the latest quantities.');
+        }
         $type = $doc['document_type'];
         if ($type === 'DISPOSAL') {
             ensure($doc['created_by'] != $actor, 'A second authorized officer must approve disposal.');
@@ -424,6 +453,10 @@ function post_document(int $id, int $actor, ?string $expectedType = null): void
         run_sql("UPDATE stock_documents SET status='POSTED',posted_by=?,posted_at=NOW(),approved_by=IF(document_type='DISPOSAL',?,approved_by) WHERE id=?", [$actor,$actor,$id]);
         foreach (array_unique($requests) as $request) {
             refresh_fulfillment($request);
+            $updated = row('SELECT requested_by,request_no,status FROM requisitions WHERE id=?', [$request]);
+            require_once __DIR__ . '/notifications.php';
+            $message = $updated['status'] === 'ISSUED' ? 'issued in full' : 'partially issued · remaining quantities are open';
+            notify_users([(int)$updated['requested_by']], $updated['status'], $updated['request_no'] . ' · ' . $message, null, (int)$request);
         }
         audit('POST_' . $type, 'stock_documents', $id, ['number' => $doc['document_no']]);
         require_once __DIR__ . '/notifications.php';
