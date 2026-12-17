@@ -74,7 +74,11 @@ foreach ($report['filters'] as $key => $expression) {
         } else {
             $captions[] = $enums[$key][0] . ' ' . $params[$key];
         }
-        if ($expression === null) continue;
+        if ($expression === null) {
+            // Warehouse is bound inside the stock LEFT JOIN, before all outer filters.
+            array_unshift($bindings, $params[$key]);
+            continue;
+        }
         $alternatives = [];
         foreach ((array) $expression as $column) {
             $alternatives[] = "$column = ?";

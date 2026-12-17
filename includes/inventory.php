@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/inventory_queries.php';
+
 const CONDITIONS = ['GOOD','DAMAGED','DEFECTIVE','SCRAP'];
 const STOCK_REFERENCE_FIELDS = [
     'RECEIPT' => ['po_number' => 'PO number', 'sales_invoice_number' => 'Sales invoice number'],
@@ -11,6 +13,7 @@ const ISSUE_SIGNATORY_FIELDS = [
     'approved_by_employee_id' => 'Approved by',
     'checked_by_employee_id' => 'Checked by (office slip)',
 ];
+const SLIP_SIGNATORY_FIELDS = ISSUE_SIGNATORY_FIELDS;
 const DOCUMENT_PERMISSIONS = ['OPENING' => 'stock.adjust','RECEIPT' => 'stock.receive','ISSUE' => 'stock.issue','RETURN' => 'stock.return','TRANSFER' => 'stock.transfer','ADJUSTMENT' => 'stock.adjust','DISPOSAL' => 'stock.dispose','REVERSAL' => 'stock.reverse'];
 function submission_field(string $kind): string
 {
@@ -170,11 +173,9 @@ function save_document(string $type, array $header, array $lines, int $actor, st
                 $data[$field] = string_value($header[$field], 120, false, $field);
             }
         }
-        if ($type === 'ISSUE') {
-            foreach (array_keys(ISSUE_SIGNATORY_FIELDS) as $field) {
-                if (array_key_exists($field, $header)) {
-                    $data[$field] = active_ref('employees', $header[$field], false, $before[0][$field] ?? null, $field);
-                }
+        foreach (array_keys(SLIP_SIGNATORY_FIELDS) as $field) {
+            if (array_key_exists($field, $header)) {
+                $data[$field] = active_ref('employees', $header[$field], false, $before[0][$field] ?? null, $field);
             }
         }
         $oldLines = $editPosted ? array_column($before[1], null, 'id') : [];
@@ -207,6 +208,7 @@ function save_document(string $type, array $header, array $lines, int $actor, st
             run_sql('DELETE x FROM stock_document_line_serials x JOIN stock_document_lines l ON l.id=x.document_line_id WHERE l.document_id=?', [$id]);
             if (!$editPosted) run_sql('DELETE FROM stock_document_lines WHERE document_id=?', [$id]);
         } else {
+            $data['created_by_name'] = actor_name($actor);
             $id = insert_record('stock_documents', $data);
         }
         $used = [];
@@ -279,7 +281,8 @@ function save_document(string $type, array $header, array $lines, int $actor, st
 }
 function stock_snapshot(int $stockId): array
 {
-    return row('SELECT recorded_qty,ledger_qty,variance FROM v_stock_reconciliation WHERE stock_id=?', [$stockId]) ?? [];
+    $reconciliation = stock_reconciliation_sql();
+    return row("SELECT recorded_qty,ledger_qty,variance FROM ($reconciliation) s WHERE stock_id=?", [$stockId]) ?? [];
 }
 function inventory_balance(int $material, int $warehouse, string $condition = 'GOOD'): string
 {
@@ -374,15 +377,17 @@ function validate_issuance(array $line, array $doc, string $fieldPrefix = 'lines
     $posted = $doc['status'] === 'POSTED';
     $statuses = $posted ? ['APPROVED','PARTIALLY_ISSUED','ISSUED','CLOSED'] : ['APPROVED','PARTIALLY_ISSUED'];
     ensure($item && in_array($item['status'], $statuses, true) && $item['material_id'] == $line['material_id'] && $item['warehouse_id'] == $line['from_warehouse_id'] && $item['department_id'] == $doc['department_id'] && $item['project_id'] == $doc['project_id'], 'Requisition, warehouse, project, department and material must match an approved request.', $fieldPrefix . '[requisition_item_id]');
-    $remaining = scalar('SELECT remaining_qty FROM v_requisition_fulfillment WHERE requisition_item_id=?', [$line['requisition_item_id']]);
-    // The fulfillment view already includes the corrected quantity of a posted issue.
+    $fulfillment = requisition_fulfillment_sql();
+    $remaining = scalar("SELECT remaining_qty FROM ($fulfillment) f WHERE requisition_item_id=?", [$line['requisition_item_id']]);
+    // The issued total already includes the corrected quantity of a posted issue.
     $total = $posted ? '0' : scalar('SELECT SUM(quantity) FROM stock_document_lines WHERE document_id=? AND requisition_item_id=?', [$doc['id'],$line['requisition_item_id']]);
     ensure($remaining !== null && bccomp($total, $remaining, 2) <= 0, 'Issue exceeds remaining approved quantity.', $fieldPrefix . '[quantity]');
     return (int)$item['id'];
 }
 function refresh_fulfillment(int $request): void
 {
-    $s = row('SELECT SUM(remaining_qty) remaining,SUM(issued_qty) issued FROM v_requisition_fulfillment WHERE requisition_id=?', [$request]);
+    $fulfillment = requisition_fulfillment_sql();
+    $s = row("SELECT SUM(remaining_qty) remaining,SUM(issued_qty) issued FROM ($fulfillment) f WHERE requisition_id=?", [$request]);
     $status = bccomp($s['remaining'], '0', 2) === 0 ? 'ISSUED' : (bccomp($s['issued'], '0', 2) > 0 ? 'PARTIALLY_ISSUED' : 'APPROVED');
     run_sql('UPDATE requisitions SET status=? WHERE id=?', [$status,$request]);
 }
@@ -450,7 +455,10 @@ function post_document(int $id, int $actor, ?string $expectedType = null, ?strin
                 }
             }
         }
-        run_sql("UPDATE stock_documents SET status='POSTED',posted_by=?,posted_at=NOW(),approved_by=IF(document_type='DISPOSAL',?,approved_by) WHERE id=?", [$actor,$actor,$id]);
+        $name = actor_name($actor);
+        run_sql("UPDATE stock_documents SET status='POSTED',posted_by=?,posted_by_name=?,posted_at=NOW(),
+            approved_by=IF(document_type='DISPOSAL',?,approved_by),
+            approved_by_name=IF(document_type='DISPOSAL',?,approved_by_name) WHERE id=?", [$actor,$name,$actor,$name,$id]);
         foreach (array_unique($requests) as $request) {
             refresh_fulfillment($request);
             $updated = row('SELECT requested_by,request_no,status FROM requisitions WHERE id=?', [$request]);
@@ -486,7 +494,7 @@ function reverse_document(int $id, int $actor, string $reason, ?string $expected
             LIMIT 1", [$id,$id]);
         ensure(!$dependent, 'Later movements exist at this stock location. Review dependent transactions.');
         ensure(!scalar("SELECT 1 FROM stock_document_lines src JOIN stock_document_lines child ON child.return_of_line_id=src.id JOIN stock_documents d ON d.id=child.document_id WHERE src.document_id=? AND d.status='POSTED' AND NOT EXISTS(SELECT 1 FROM stock_documents r WHERE r.reverses_document_id=d.id AND r.status='POSTED') LIMIT 1", [$id]), 'An outstanding return depends on this issue.');
-        $new = insert_record('stock_documents',['document_no' => doc_number('REVERSAL'),'document_type' => 'REVERSAL','document_date' => date('Y-m-d'),'created_by' => $actor,'reverses_document_id' => $id,'remarks' => string_value($reason,6000)]);
+        $new = insert_record('stock_documents',['document_no' => doc_number('REVERSAL'),'document_type' => 'REVERSAL','document_date' => date('Y-m-d'),'created_by' => $actor,'created_by_name' => actor_name($actor),'reverses_document_id' => $id,'remarks' => string_value($reason,6000)]);
         $requests = [];
         foreach ($lines as $l) {
             $line = insert_record('stock_document_lines',['document_id' => $new,'material_id' => $l['material_id'],'quantity' => $l['quantity'],'unit_cost' => $l['unit_cost'],'from_warehouse_id' => $l['to_warehouse_id'],'from_condition' => $l['to_condition'],'to_warehouse_id' => $l['from_warehouse_id'],'to_condition' => $l['from_condition'],'reverses_line_id' => $l['id']]);

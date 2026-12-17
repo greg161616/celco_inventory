@@ -80,6 +80,7 @@ if ($section === 'roles') {
     $passwordLabel = ($id ? 'Reset password (optional, ' : 'Initial password (') . 'at least ' . MIN_PASSWORD_CHARACTERS . ' characters)';
     field('password', $passwordLabel, '', 'password', [], !$id, MIN_PASSWORD_CHARACTERS);
     echo '</div>';
+    if (!$id) echo '<p>The account holder will complete their personal profile at first sign-in.</p>';
     button_action('save', 'Save account', true);
     echo '</form>';
     if ($id) {
@@ -94,13 +95,19 @@ if ($section === 'roles') {
     field('q', 'Search accounts', $_GET['q'] ?? '');
     echo '<button class="btn btn-light">Search</button></form><div data-filter-results>';
     $q = '%' . string_value($_GET['q'] ?? '', 80, false) . '%';
-    $userRows = rows("SELECT u.id,username,r.name role,e.full_name employee,u.is_active,IF(u.is_active,'Active','Inactive') active,last_login_at FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.id=u.employee_id WHERE username LIKE ? ORDER BY username" . page_limit(), [$q]);
+    $name = user_name_sql('u');
+    $complete = profile_complete_sql('u');
+    $filter = " FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.id=u.employee_id
+        WHERE u.username LIKE ? OR $name LIKE ? OR e.full_name LIKE ?";
+    $userRows = rows("SELECT u.id,u.username,$name AS name,r.name role,e.full_name employee,
+        IF($complete,'Complete','Pending') profile,IF(u.is_active,'Active','Inactive') active,last_login_at"
+        . $filter . ' ORDER BY u.username' . page_limit(), [$q,$q,$q]);
     table_html(
-        ['username' => 'Username', 'role' => 'Role', 'employee' => 'Employee', 'active' => 'Status', 'last_login_at' => 'Last sign-in'],
+        ['username' => 'Username', 'name'=>'Name', 'profile'=>'Profile', 'role' => 'Role', 'employee' => 'Employee', 'active' => 'Status', 'last_login_at' => 'Last sign-in'],
         $userRows,
         fn ($r) => dialog_link($base . '?id=' . $r['id'], 'Manage')
     );
-    pager((int)scalar('SELECT COUNT(*) FROM users WHERE username LIKE ?',[$q]));
+    pager((int)scalar('SELECT COUNT(*)' . $filter,[$q,$q,$q]));
     echo '</div>';
 }
 layout_end();

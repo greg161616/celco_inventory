@@ -17,7 +17,7 @@ function open_count(array $input, int $actor, string $number): int
             ensure($old['counted_by'] == $actor, 'Count number already used.');
             return (int)$old['id'];
         }
-        $id = insert_record('stock_counts', ['count_no' => $number,'warehouse_id' => $w,'counted_by' => $actor,'status' => 'COUNTING','count_date' => date_value($input['count_date'] ?? '', 'count_date'),'remarks' => string_value($input['remarks'] ?? '', 6000, false, 'remarks')]);
+        $id = insert_record('stock_counts', ['count_no' => $number,'warehouse_id' => $w,'counted_by' => $actor,'counted_by_name' => actor_name($actor),'status' => 'COUNTING','count_date' => date_value($input['count_date'] ?? '', 'count_date'),'remarks' => string_value($input['remarks'] ?? '', 6000, false, 'remarks')]);
         $sql = "INSERT INTO stock_count_items(stock_count_id,material_id,stock_condition,system_qty)
               SELECT ?,m.id,?,COALESCE(s.quantity,0) FROM materials m LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition=? AND s.warehouse_id=?
               WHERE m.is_active=1 OR s.quantity>0";
@@ -185,13 +185,14 @@ function count_transition(int $id, string $action, int $actor, string $note = ''
                 $lines[] = ['direction' => $dir,'material_id' => $i['material_id'],'quantity' => $qty,$side . '_warehouse_id' => $warehouse,$side . '_condition' => $i['stock_condition'],'serials' => $names,'remarks' => $i['remarks']];
             }
         }
+        $approver = actor_name($actor);
         $doc = null;
         if ($lines) {
             $doc = save_document('ADJUSTMENT',['document_date' => date('Y-m-d'),'remarks' => 'Approved count ' . $c['count_no'],'external_reference' => $c['count_no']],$lines,$actor,doc_number('ADJUSTMENT'),true);
-            run_sql('UPDATE stock_documents SET approved_by=? WHERE id=?',[$actor,$doc]);
+            run_sql('UPDATE stock_documents SET approved_by=?,approved_by_name=? WHERE id=?',[$actor,$approver,$doc]);
             post_document($doc,$actor,'ADJUSTMENT');
         }
-        run_sql("UPDATE stock_counts SET status='POSTED',approved_by=?,adjustment_document_id=? WHERE id=?",[$actor,$doc,$id]);
+        run_sql("UPDATE stock_counts SET status='POSTED',approved_by=?,approved_by_name=?,adjustment_document_id=? WHERE id=?",[$actor,$approver,$doc,$id]);
         audit('COUNT_APPROVE','stock_counts',$id,['adjustment_document_id' => $doc]);
     });
 }

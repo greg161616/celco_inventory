@@ -16,7 +16,7 @@
     let dirty = false;
 
     function standalone(url) {
-        return url.origin !== location.origin || url.pathname.endsWith('/export.php')
+        return url.origin !== location.origin || url.pathname.endsWith('/export.php') || url.pathname.endsWith('/auth/profile.php')
             || ['pdf','pdf-preview','xlsx','csv'].includes(url.searchParams.get('format'))
             || url.searchParams.get('template') === '1';
     }
@@ -119,24 +119,6 @@
         window.scrollTo(0, historyMode === 'replace' ? scroll : 0);
     }
 
-    // Only compare matching records. A new search order or warehouse is not a stock change.
-    function beforeRefresh(root) {
-        const values = new Map();
-        for (const node of root.querySelectorAll('[data-update-key]')) {
-            values.set(node.dataset.updateKey, node.textContent);
-        }
-        return () => {
-            window.CelcoUI.motion(root);
-            if (!values.size) return;
-            for (const node of root.querySelectorAll('[data-update-key]')) {
-                const previous = values.get(node.dataset.updateKey);
-                if (previous !== undefined && previous !== node.textContent) {
-                    window.CelcoUI.motion(node, node.hasAttribute('data-status') ? 'status' : 'quantity');
-                }
-            }
-        };
-    }
-
     async function updateResults(form, results, url, signal, trigger) {
         let next;
         if (form.dataset.filterEndpoint) {
@@ -155,11 +137,9 @@
         if (signal.aborted || !form.isConnected || results.querySelector(unsavedCount)) return;
         resolveLinks(next, url);
         const restoreFocus = results.contains(document.activeElement);
-        const showChanges = beforeRefresh(results);
-        window.CelcoUI.disposePage(results);
+        const previous = window.CelcoUI.disposePage(results);
         results.replaceChildren(...next.childNodes);
-        window.CelcoUI.initPage(results);
-        showChanges();
+        window.CelcoUI.initPage(results, previous);
         if (content.contains(form)) dialog.dataset.url = url.href;
         else history.replaceState(history.state, '', url);
         let status = form.querySelector('[data-filter-status]');
@@ -218,13 +198,11 @@
             const next = page.querySelector('#main-content');
             if (!next) throw Error('The server did not return the requested page.');
             next.querySelectorAll('script').forEach(node => node.remove());
-            const showChanges = beforeRefresh(host);
-            window.CelcoUI.disposePage(host);
+            const previous = window.CelcoUI.disposePage(host);
             if (host === content) renderRecord(next, result);
             else renderWorkspace(page, next, result, historyMode, trigger);
             window.CelcoForms.init(host);
-            window.CelcoUI.initPage(host);
-            showChanges();
+            window.CelcoUI.initPage(host, previous);
         } catch (error) {
             if (!controller.signal.aborted) throw error;
         } finally {

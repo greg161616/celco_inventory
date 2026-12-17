@@ -46,6 +46,7 @@ function layout_navbar(string $title, string $module, array $navigation): void
                 <i class="bi bi-chevron-down" aria-hidden="true"></i>
             </button>
             <div class="dropdown-menu dropdown-menu-end">
+                <a class="dropdown-item" href="<?= e(app_url('auth/profile.php')) ?>"><i class="bi bi-person" aria-hidden="true"></i>My profile</a>
                 <a class="dropdown-item" data-open-dialog aria-haspopup="dialog" href="<?= e(app_url('auth/password.php')) ?>"><i class="bi bi-key" aria-hidden="true"></i>Change password</a>
                 <form action="<?= e(app_url('auth/logout.php')) ?>" method="post">
                     <?= csrf_field() ?>

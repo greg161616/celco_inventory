@@ -86,9 +86,14 @@ function render_count_workspace(array $count, bool $editable, string $base): voi
         page_link($base . '?id=' . $id, 'Clear', 'btn btn-light');
         echo '</div></form>';
     }
-    echo '<div data-filter-results><div class="count-progress"><strong data-count-progress>'
+    echo '<div data-filter-results><div class="count-progress"><strong data-count-progress role="status">'
         . e($progress['completed'] . ' / ' . $progress['total']) . ' materials complete</strong>';
     if ($editable) echo '<span>Complete lines save automatically. Leave blanks uncounted or enter 0 to confirm zero.</span>';
+    if (!$print && $progress['total'] > 0) {
+        $ratio = $progress['completed'] / $progress['total'];
+        echo '<div class="count-track no-print" aria-hidden="true"><span data-count-fill style="transform:scaleX('
+            . e($ratio) . ')"></span></div>';
+    }
     echo '</div><p data-stale-count role="alert" class="alert alert-warning"' . ($stale ? '' : ' hidden')
         . '>The warehouse changed after this snapshot. Keep this sheet for reference, cancel the count and start a fresh one.</p>';
     if ($count['status'] === 'COUNTING') {

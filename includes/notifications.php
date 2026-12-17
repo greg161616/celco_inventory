@@ -25,8 +25,9 @@ function recipients(string $permission): array
 function notify_stock(array $materials): void
 {
     $ids = recipients('stock.receive');
+    $availability = material_availability_sql();
     foreach ($materials as $material) {
-        $a = row('SELECT material_code,name,available_qty,reorder_level FROM v_material_availability WHERE material_id=?', [$material]);
+        $a = row("SELECT material_code,name,available_qty,reorder_level FROM ($availability) a WHERE material_id=?", [$material]);
         $out = bccomp($a['available_qty'], '0', 2) === 0;
         $conditions = ['OUT_OF_STOCK' => $out,'LOW_STOCK' => !$out && bccomp($a['available_qty'], $a['reorder_level'], 2) <= 0,'DAMAGED' => (bool)scalar("SELECT id FROM inventory_stocks WHERE material_id=? AND stock_condition<>'GOOD' AND quantity>0 LIMIT 1", [$material])];
         foreach ($conditions as $type => $open) {

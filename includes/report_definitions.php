@@ -24,7 +24,7 @@ function report_definitions(?int $warehouse = null): array
     $matFilters = ['material_id' => 'm.id', 'category_id' => 'm.category_id'];
     $orderMaterial = 'm.material_code, m.id';
     $units = ' JOIN units u ON u.id=m.unit_id ';
-    $source = stock_availability_sql($warehouse);
+    $source = stock_availability_sql($warehouse !== null);
     $availability = "SELECT m.material_code,CONCAT_WS(' · ',m.name,NULLIF(m.specification,'')) material,
             u.code unit,a.available_qty,a.total_qty,a.reorder_level
         FROM ($source) a JOIN materials m ON m.id=a.material_id $units WHERE %s /*FILTERS*/";
@@ -78,15 +78,16 @@ function report_definitions(?int $warehouse = null): array
         ['quantity'],
         'Monetary valuation is unavailable. The database records optional document-line costs but has no approved accounting calculation or cost layers. The figures below are physical quantities.'
     );
+    $poster = user_name_sql('poster', 'd.posted_by_name');
     $catalog['stock-card'] = $make(
         'Stock Card Report',
         [
-            'posted_at' => 'Posted at','document_no' => 'Document','document_type' => 'Type',
+            'posted_at' => 'Posted at','posted_by' => 'Posted by','document_no' => 'Document','document_type' => 'Type',
         ] + $mat + ['warehouse' => 'Warehouse','stock_condition' => 'Condition','quantity_delta' => 'Change','balance_after' => 'Balance after'],
-        "SELECT v.posted_at, d.document_no, d.document_type, $matSelect, w.name AS warehouse,
+        "SELECT v.posted_at, $poster posted_by, d.document_no, d.document_type, $matSelect, w.name AS warehouse,
             s.stock_condition, v.quantity_delta, v.balance_after
          FROM stock_movements v JOIN stock_document_lines l ON l.id=v.document_line_id
-         JOIN stock_documents d ON d.id=l.document_id JOIN inventory_stocks s ON s.id=v.stock_id
+         JOIN stock_documents d ON d.id=l.document_id LEFT JOIN users poster ON poster.id=d.posted_by JOIN inventory_stocks s ON s.id=v.stock_id
          JOIN warehouses w ON w.id=s.warehouse_id JOIN materials m ON m.id=s.material_id $units
          WHERE d.status='POSTED' /*FILTERS*/",
         $stockFilters + ['date' => 'v.posted_at','document_type' => 'd.document_type'],
@@ -148,6 +149,9 @@ function report_definitions(?int $warehouse = null): array
             $joins .= ' LEFT JOIN stock_document_lines orig_l ON orig_l.id=l.return_of_line_id
                 LEFT JOIN stock_documents orig ON orig.id=orig_l.document_id';
         }
+        $cols += ['created_by'=>'Created by','posted_by'=>'Posted by'];
+        $select .= ', ' . user_name_sql('creator','d.created_by_name') . " created_by, $poster posted_by";
+        $joins .= ' JOIN users creator ON creator.id=d.created_by LEFT JOIN users poster ON poster.id=d.posted_by';
         $cols['reversal_no'] = 'Posted reversal';
         $select .= ', rev.document_no AS reversal_no';
         $joins .= " LEFT JOIN stock_documents rev ON rev.reverses_document_id=d.id AND rev.status='POSTED'";
@@ -163,7 +167,7 @@ function report_definitions(?int $warehouse = null): array
     }
     $reqCols = ['request_no' => 'Requisition','created_at' => 'Created','requester' => 'Requester','department' => 'Department',
         'project' => 'Project','warehouse' => 'Warehouse','status' => 'Status','purpose' => 'Purpose'];
-    $reqSelect = 'r.request_no, r.created_at, usr.username AS requester, dep.name AS department,
+    $reqSelect = 'r.request_no, r.created_at, ' . user_name_sql('usr','r.requested_by_name') . ' AS requester, dep.name AS department,
         proj.name AS project, w.name AS warehouse, r.status, r.purpose';
     $reqFrom = ' FROM requisitions r JOIN users usr ON usr.id=r.requested_by JOIN departments dep ON dep.id=r.department_id
         LEFT JOIN projects proj ON proj.id=r.project_id LEFT JOIN warehouses w ON w.id=r.warehouse_id ';
@@ -176,13 +180,14 @@ function report_definitions(?int $warehouse = null): array
         $reqFilters,
         'r.created_at DESC, r.id DESC'
     );
+    $fulfillment = requisition_fulfillment_sql();
     $catalog['requisition-fulfillment'] = $make(
         'Requisition Fulfillment Report',
         ['request_no' => 'Requisition','department' => 'Department','status' => 'Status'] + $mat
         + ['requested_qty' => 'Requested','approved_qty' => 'Approved','issued_qty' => 'Issued','remaining_qty' => 'Remaining'],
         "SELECT r.request_no, dep.name AS department, r.status, $matSelect,
             f.requested_qty, f.approved_qty, f.issued_qty, f.remaining_qty $reqFrom
-         JOIN v_requisition_fulfillment f ON f.requisition_id=r.id JOIN materials m ON m.id=f.material_id $units WHERE 1=1 /*FILTERS*/",
+         JOIN ($fulfillment) f ON f.requisition_id=r.id JOIN materials m ON m.id=f.material_id $units WHERE 1=1 /*FILTERS*/",
         $reqFilters + $matFilters,
         'r.created_at DESC, r.id DESC, f.requisition_item_id',
         ['requested_qty','approved_qty','issued_qty','remaining_qty']
@@ -217,24 +222,29 @@ function report_definitions(?int $warehouse = null): array
         );
     }
 
+    $counter = user_name_sql('counter','c.counted_by_name');
+    $reviewer = user_name_sql('reviewer','c.approved_by_name');
     $catalog['physical-inventory'] = $make(
         'Physical Inventory Report',
-        ['count_no' => 'Count','count_date' => 'Date','warehouse' => 'Warehouse','status' => 'Status'] + $mat +
+        ['count_no' => 'Count','count_date' => 'Date','warehouse' => 'Warehouse','status' => 'Status',
+            'counted_by'=>'Counted by','approved_by'=>'Approved by'] + $mat +
         ['stock_condition' => 'Condition','system_qty' => 'Snapshot','counted_qty' => 'Counted','variance' => 'Difference','remarks' => 'Explanation'],
-        "SELECT c.count_no, c.count_date, w.name AS warehouse, c.status, $matSelect, i.stock_condition,
+        "SELECT c.count_no, c.count_date, w.name AS warehouse, c.status, $counter counted_by,$reviewer approved_by, $matSelect, i.stock_condition,
             i.system_qty, i.counted_qty, i.counted_qty-i.system_qty AS variance, i.remarks
          FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id
+         JOIN users counter ON counter.id=c.counted_by LEFT JOIN users reviewer ON reviewer.id=c.approved_by
          JOIN stock_count_items i ON i.stock_count_id=c.id JOIN materials m ON m.id=i.material_id $units
          WHERE 1=1 /*FILTERS*/",
         $matFilters + ['warehouse_id' => 'c.warehouse_id','date' => 'c.count_date',
             'status' => 'c.status','stock_condition' => 'i.stock_condition'],
         'c.count_date DESC, c.id DESC, i.id'
     );
+    $reconciliation = stock_reconciliation_sql();
     $catalog['inventory-reconciliation'] = $make(
         'Inventory Reconciliation Report',
         $mat + ['warehouse' => 'Warehouse','stock_condition' => 'Condition','recorded_qty' => 'Recorded','ledger_qty' => 'Ledger','variance' => 'Variance'],
         "SELECT $matSelect, w.name AS warehouse, s.stock_condition, s.recorded_qty, s.ledger_qty, s.variance
-         FROM v_stock_reconciliation s JOIN materials m ON m.id=s.material_id $units
+         FROM ($reconciliation) s JOIN materials m ON m.id=s.material_id $units
          JOIN warehouses w ON w.id=s.warehouse_id WHERE 1=1 /*FILTERS*/",
         $stockFilters,
         'w.name, m.material_code, s.stock_condition, s.stock_id',
@@ -244,14 +254,15 @@ function report_definitions(?int $warehouse = null): array
         'Serial Number Tracking Report',
         $mat + ['serial_number' => 'Serial number',
             'state' => 'Current state','warehouse' => 'Current warehouse','stock_condition' => 'Current condition',
-            'document_no' => 'Document','document_type' => 'Type','document_date' => 'Date','from_warehouse' => 'From','to_warehouse' => 'To'],
+            'document_no' => 'Document','document_type' => 'Type','document_date' => 'Date','posted_by'=>'Posted by','from_warehouse' => 'From','to_warehouse' => 'To'],
         "SELECT $matSelect, s.serial_number, s.state, w.name AS warehouse, s.stock_condition,
-           history.document_no, history.document_type, history.document_date, fw.name AS from_warehouse, tw.name AS to_warehouse
+           history.document_no, history.document_type, history.document_date, history.posted_by, fw.name AS from_warehouse, tw.name AS to_warehouse
          FROM material_serials s JOIN materials m ON m.id=s.material_id $units LEFT JOIN warehouses w ON w.id=s.warehouse_id
          LEFT JOIN (
-            SELECT ls.serial_id, d.id AS doc_id, l.id AS line_id, d.document_no, d.document_type, d.document_date, l.from_warehouse_id, l.to_warehouse_id
+            SELECT ls.serial_id, d.id AS doc_id, l.id AS line_id, d.document_no, d.document_type, d.document_date, $poster AS posted_by, l.from_warehouse_id, l.to_warehouse_id
             FROM stock_document_line_serials ls JOIN stock_document_lines l ON l.id=ls.document_line_id
             JOIN stock_documents d ON d.id=l.document_id AND d.status='POSTED'
+            LEFT JOIN users poster ON poster.id=d.posted_by
          ) history ON history.serial_id=s.id LEFT JOIN warehouses fw ON fw.id=history.from_warehouse_id
          LEFT JOIN warehouses tw ON tw.id=history.to_warehouse_id WHERE 1=1 /*FILTERS*/",
         $matFilters + ['warehouse_id' => 's.warehouse_id','stock_condition' => 's.stock_condition','status' => 's.state',
@@ -260,12 +271,13 @@ function report_definitions(?int $warehouse = null): array
         [],
         'Each row shows one posted document in the serial history. Warehouse, condition and state filters apply to the current serial record.'
     );
+    $actorName = user_name_sql('usr','a.actor_name');
     $catalog['audit-trail'] = $make(
         'Audit Trail Report',
-        ['created_at' => 'Time','username' => 'Account','action' => 'Action','entity_type' => 'Entity','entity_id' => 'Record','details' => 'Details','ip_address' => 'Address'],
-        "SELECT a.created_at, usr.username, a.action, a.entity_type, a.entity_id, a.details, a.ip_address FROM audit_logs a
+        ['created_at' => 'Time','username' => 'Account','actor_name' => 'Name','action' => 'Action','entity_type' => 'Entity','entity_id' => 'Record','details' => 'Details','ip_address' => 'Address'],
+        "SELECT a.created_at, usr.username, $actorName actor_name, a.action, a.entity_type, a.entity_id, a.details, a.ip_address FROM audit_logs a
          LEFT JOIN users usr ON usr.id=a.user_id WHERE 1=1 /*FILTERS*/",
-        ['date' => 'a.created_at','employee_id' => 'usr.employee_id','q' => ['a.action','a.entity_type','usr.username']],
+        ['date' => 'a.created_at','employee_id' => 'usr.employee_id','q' => ['a.action','a.entity_type','usr.username',$actorName]],
         'a.created_at DESC, a.id DESC',
         [],
         '',

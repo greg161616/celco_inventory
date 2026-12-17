@@ -42,6 +42,7 @@
             const result = await response.json();
             message = result.message || message;
             data = result.data;
+            if (response.status === 403 && data?.profile_url) location.assign(data.profile_url);
         } else if (type.includes('text/html')) {
             const page = new DOMParser().parseFromString(await response.text(), 'text/html');
             message = page.querySelector('main p')?.textContent.trim() || message;

@@ -4,7 +4,7 @@ CELCO IMS records the receipt, issue, return, transfer, count and disposal of el
 
 ## Run on XAMPP
 
-1. Use PHP 8.2 or a compatible newer PHP 8.x release, Composer 2, Apache and MariaDB or MySQL with working InnoDB, enforced checks and the supplied views. Verification used PHP 8.2.12 and MariaDB 10.4.32. Enable PDO MySQL, BCMath, mbstring, GD, fileinfo, ZIP and the XML extensions required by Composer.
+1. Use PHP 8.2 or a compatible newer PHP 8.x release, Composer 2, Apache and MariaDB or MySQL with working InnoDB and enforced checks. Verification used PHP 8.2.12 and MariaDB 10.4.32. Enable PDO MySQL, BCMath, mbstring, GD, fileinfo, ZIP and the XML extensions required by Composer.
 2. Place the project in `C:\xampp\htdocs\inventory-management`. Keep the existing `config/db.php`. Its PDO instance must be named `$pdo` and use UTF-8, exception mode and native prepared statements. Keep a secure copy of the site-specific configuration for installations from source.
 3. From the project root, run the following commands when installing dependencies. The checked-out workspace already has the runtime packages and locally served browser libraries.
 
@@ -13,7 +13,7 @@ CELCO IMS records the receipt, issue, return, transfer, count and disposal of el
    composer check-platform-reqs --no-dev
    ```
 
-4. Start Apache and MySQL from the XAMPP Control Panel. Apply each SQL file in [database/migrations](database/migrations/) once, in numerical order, to the existing `celco_ims` database. Make `storage/logs` and `storage/uploads` writable by Apache. Enable Apache overrides for this application so its access controls take effect.
+4. Start Apache and MySQL from the XAMPP Control Panel. For an existing installation, apply only pending files in [database/migrations](database/migrations/) once, in numerical order. A full export already includes the schema changes present at export time. Make `storage/logs` and `storage/uploads` writable by Apache. Enable Apache overrides for this application so its access controls take effect.
 5. Open [CELCO IMS on XAMPP](http://localhost/inventory-management/). Sign in with your assigned account. On an installation with no active administrator, the server operator can create the first account from an interactive terminal.
 
    ```powershell
@@ -24,7 +24,20 @@ CELCO IMS records the receipt, issue, return, transfer, count and disposal of el
 
 6. Set company and report details in **Settings**. Add departments, employees, warehouses and materials before entering a receiving or opening document. The base path is detected from the Apache document root. Set `CELCO_BASE_PATH` to the URL path prefix, for example `/stores`, when using a virtual directory or reverse proxy with a different prefix.
 
+## Move a database to InfinityFree
+
+Availability, low stock, requisition fulfillment and reconciliation are calculated directly from the current records by [the shared PDO queries](includes/inventory_queries.php). Existing XAMPP installations can use the updated PHP immediately without changing their database objects.
+
+1. Use `database/celco_ims_infinityfree.sql` for the supplied snapshot. To include later changes, run `php cli/export-infinityfree.php` locally from the project root with `config/db.php` pointing at the source. The command writes a new timestamped SQL file in `database/`. Keep exports private because they include employee records and account password hashes.
+2. In phpMyAdmin, select an **empty** destination database and import one complete export. The file uses the selected database and includes the data, indexes, checks and foreign keys. If a prior import stopped partway, preserve that database and use a fresh destination to avoid collisions.
+3. Deploy the updated application and its `vendor/` dependencies. Keep SQL exports, backups and local credentials outside the public web directory. Set `$host`, `$dbname`, `$username` and `$password` in the hosted copy of `config/db.php` using the assigned hosting database details. Keep the UTF-8 and native PDO settings.
+4. Sign in and check **Stock balance**, **My work**, **Requisition Fulfillment** and **Inventory Reconciliation** against the source with the same warehouse and date filters.
+
 ## Everyday workflows
+
+- **My profile** opens automatically after sign-in until the account holder supplies first, middle and last names, birthdate and sex. The account menu reopens the form for corrections. The document name preview shows how the name will appear. **Users** shows profile completion without displaying birthdates or sex.
+- **Document activity** identifies the people who handled a transaction, request or count. New actions retain the name recorded at that time. Earlier entries use the account's current full name, linked employee name or username. Manually selected slip signatories remain separate from the recorded poster and approver.
+- For an existing database with migrations 001–010, apply [011_user_profiles.sql](database/migrations/011_user_profiles.sql) once before deploying the profile changes. The supplied full SQL snapshot includes this update. Keep subsequent exports private because they contain personal profile data.
 
 - **Employees → Import Excel** accepts one worksheet with First Name, Last Name, MI, Extension, Position and Department. Choose **Preview workbook** to check all rows. Match each unknown department to an active one or select **Create** when offered. Choose **Update preview** after changing a selection. **Import employees** creates the reviewed records and skips duplicate names in the same department. Previews expire after 20 minutes.
 - **My work → Task → Shortages** shows requests and issuance drafts that need more good stock. **Prepare transfer** fills out the source, destination and proposed quantity. Check the remaining stock at the source. Saving a draft does not move or reserve stock. Recheck the issue after the transfer is posted.

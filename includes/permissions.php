@@ -1,6 +1,8 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/user_profiles.php';
+
 function current_user(): ?array
 {
     static $cached = null;
@@ -10,7 +12,12 @@ function current_user(): ?array
     if ($cached !== null && (int)$cached['id'] === (int)$_SESSION['user_id']) {
         return $cached;
     }
-    $user = row('SELECT u.id,u.username,u.email,u.employee_id,u.role_id,u.password_hash,r.code role_code,r.name role_name,e.department_id,e.full_name FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.id=u.employee_id WHERE u.id=? AND u.is_active=1', [$_SESSION['user_id']]);
+    $name = user_name_sql('u');
+    $complete = profile_complete_sql('u');
+    $user = row("SELECT u.id,u.username,u.email,u.employee_id,u.role_id,u.password_hash,r.code role_code,
+        r.name role_name,e.department_id,$name full_name,IF($complete,1,0) profile_complete
+        FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.id=u.employee_id
+        WHERE u.id=? AND u.is_active=1", [$_SESSION['user_id']]);
     if (!$user || !hash_equals($_SESSION['credential_version'] ?? '', hash('sha256', $user['password_hash']))) {
         unset($_SESSION['user_id']);
         return null;
@@ -50,7 +57,7 @@ function deny(): never
     require APP_ROOT . '/auth/unauthorized.php';
     exit;
 }
-function require_user(): array
+function require_user(bool $allowIncompleteProfile = false): array
 {
     $timeout = max(5, min(480, (int)setting('session_timeout', '30'))) * 60;
     if (isset($_SESSION['last_seen']) && time() - $_SESSION['last_seen'] > $timeout) {
@@ -64,6 +71,12 @@ function require_user(): array
     }
     if (!str_ends_with($_SERVER['SCRIPT_NAME'] ?? '', '/api/notifications.php')) {
         $_SESSION['last_seen'] = time();
+    }
+    if (!$allowIncompleteProfile && !$user['profile_complete']) {
+        if (is_ajax() || is_api()) {
+            json_response(false, 'Complete your profile to continue.', ['profile_url'=>app_url('auth/profile.php')], 403);
+        }
+        redirect_to('auth/profile.php');
     }
     return $user;
 }

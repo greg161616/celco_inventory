@@ -42,7 +42,12 @@ $typeLabels = [
 ];
 $id = id_value($_GET['id'] ?? null, false);
 $editVersion = $id && isset($_GET['edit']) ? draft_version($id) : null;
-$doc = $id ? row('SELECT d.*,u.username creator,p.username poster FROM stock_documents d JOIN users u ON u.id=d.created_by LEFT JOIN users p ON p.id=d.posted_by WHERE d.id=? AND d.document_type=?', [$id,$type]) : null;
+$creator = user_name_sql('u', 'd.created_by_name');
+$poster = user_name_sql('p', 'd.posted_by_name');
+$approver = user_name_sql('a', 'd.approved_by_name');
+$doc = $id ? row("SELECT d.*,$creator creator,$poster poster,$approver approver
+    FROM stock_documents d JOIN users u ON u.id=d.created_by LEFT JOIN users p ON p.id=d.posted_by
+    LEFT JOIN users a ON a.id=d.approved_by WHERE d.id=? AND d.document_type=?", [$id,$type]) : null;
 ensure(!$id || $doc, 'Document not found.');
 $errorPath = $base . ($id ? '&id=' . $id : (isset($_GET['new']) ? '&new=1' : ''));
 if ($id && $doc && can_edit_stock_document($doc, $actor) && in_array($_POST['action'] ?? '', ['edit','edit_posted','post'], true)) {
@@ -78,6 +83,7 @@ post_action(function () use ($base, $id, $doc, $actor, $type) {
 }, $base . ($id ? '&id=' . $id : (isset($_GET['new']) ? '&new=1' : '')), $errorPath);
 layout_start($typeLabels[$type], $module);
 $currencyLabel = currency_symbol(setting('currency', 'PHP'));
+$fulfillment = requisition_fulfillment_sql();
 $editing = $doc && isset($_GET['edit']);
 $editingPosted = $editing && $doc['status'] === 'POSTED';
 if ($editing) {
@@ -85,7 +91,8 @@ if ($editing) {
 }
 if ($doc && !$editing) {
     $reviewVersion = $doc['status'] === 'DRAFT' ? draft_version($id) : null;
-    $reverse = row("SELECT document_no,posted_at,remarks FROM stock_documents WHERE reverses_document_id=? AND status='POSTED'", [$id]);
+    $reverse = row("SELECT d.document_no,d.posted_at,d.remarks,$poster reversed_by FROM stock_documents d
+        JOIN users p ON p.id=d.posted_by WHERE d.reverses_document_id=? AND d.status='POSTED'", [$id]);
     $doc['display_status'] = $reverse ? 'REVERSED' : $doc['status'];
     $canEdit = can_edit_stock_document($doc, $actor);
     page_link($base, 'History', 'btn btn-outline-primary stock-history-link');
@@ -101,14 +108,14 @@ if ($doc && !$editing) {
             $context[$label] = $doc[$key];
         }
     }
-    $context += ['Reference' => $doc['external_reference'],'Posted by' => $doc['poster'],'Posted at' => $doc['posted_at']];
+    $context += ['Reference' => $doc['external_reference'],'Approved by' => $doc['approver'],'Posted by' => $doc['poster'],'Posted at' => $doc['posted_at']];
     foreach (array_filter($context, static fn ($value) => $value !== null && $value !== '') as $k => $v) {
         echo '<p><b>' . e($k) . '</b> ' . e($v) . '</p>';
     }
     $lines = rows("SELECT l.id,m.material_code,CONCAT_WS(' · ',m.material_code,m.name,NULLIF(m.specification,'')) name,l.quantity,u.code unit,l.unit_cost,CONCAT(w1.name,' / ',l.from_condition) source,CONCAT(w2.name,' / ',l.to_condition) destination,l.requisition_item_id,l.return_of_line_id,l.remarks,
         COALESCE(stock.quantity,0) available, f.remaining_qty,req.request_no,req.id request_id,l.material_id,l.from_warehouse_id,(SELECT GROUP_CONCAT(s.serial_number ORDER BY s.serial_number SEPARATOR ', ') FROM stock_document_line_serials x JOIN material_serials s ON s.id=x.serial_id WHERE x.document_line_id=l.id) serials FROM stock_document_lines l JOIN materials m ON m.id=l.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN warehouses w1 ON w1.id=l.from_warehouse_id LEFT JOIN warehouses w2 ON w2.id=l.to_warehouse_id
         LEFT JOIN inventory_stocks stock ON stock.material_id=l.material_id AND stock.warehouse_id=l.from_warehouse_id AND stock.stock_condition='GOOD'
-        LEFT JOIN v_requisition_fulfillment f ON f.requisition_item_id=l.requisition_item_id
+        LEFT JOIN ($fulfillment) f ON f.requisition_item_id=l.requisition_item_id
         LEFT JOIN requisitions req ON req.id=f.requisition_id WHERE l.document_id=? ORDER BY l.id", [$id]);
     $lineColumns = [
         'id' => 'Line', 'name' => 'Material', 'quantity' => 'Quantity',
@@ -117,6 +124,9 @@ if ($doc && !$editing) {
     ];
     $shortage = false;
     if ($type === 'ISSUE') {
+        $requestIds = array_unique(array_filter(array_column($lines, 'request_id')));
+        $reviewers = requisition_approver_names($requestIds);
+        if ($reviewers !== '') echo '<p><b>Request approved by</b> ' . e($reviewers) . '</p>';
         if (!empty($lines[0]['request_id'])) {
             page_link('modules/requisitions/index.php?id=' . $lines[0]['request_id'], 'Request ' . $lines[0]['request_no'], 'btn btn-outline-primary btn-sm mb-2');
             $lineColumns['remaining_qty'] = 'Open on request';
@@ -157,7 +167,7 @@ if ($doc && !$editing) {
         render_shortages($lines, $doc['document_no']);
     }
     if ($reverse) {
-        table_html(['document_no' => 'Reversal','posted_at' => 'Posted','remarks' => 'Reason'], [$reverse]);
+        table_html(['document_no' => 'Reversal','reversed_by' => 'Reversed by','posted_at' => 'Posted','remarks' => 'Reason'], [$reverse]);
     }
     if ($type === 'ISSUE') {
         echo '<dl class="row row-cols-2 g-3 mt-1 mb-0">';
@@ -185,6 +195,7 @@ if ($doc && !$editing) {
         button_action('reverse', 'Reverse document', true, 'Reverse the stock movements on ' . $doc['document_no'] . ' and retain the original document in history.');
     }
     echo '</form>';
+    document_activity('stock_documents', $id);
 } elseif (isset($_GET['new']) || $editing) {
     page_link($base, 'History', 'btn btn-outline-primary stock-history-link');
     $recentReceipt = $type === 'RECEIPT' && !$editing
@@ -199,7 +210,7 @@ if ($doc && !$editing) {
     if ($editing) {
         $prefill = rows("SELECT l.*,CONCAT_WS(' · ',m.material_code,m.name,NULLIF(m.specification,'')) material,
             u.code unit,f.remaining_qty,IF(l.from_warehouse_id IS NULL,'IN','OUT') direction FROM stock_document_lines l JOIN materials m ON m.id=l.material_id
-            JOIN units u ON u.id=m.unit_id LEFT JOIN v_requisition_fulfillment f ON f.requisition_item_id=l.requisition_item_id
+            JOIN units u ON u.id=m.unit_id LEFT JOIN ($fulfillment) f ON f.requisition_item_id=l.requisition_item_id
             WHERE l.document_id=? ORDER BY l.id", [$id]);
         $serials = rows('SELECT x.document_line_id,s.serial_number FROM stock_document_line_serials x JOIN material_serials s ON s.id=x.serial_id JOIN stock_document_lines l ON l.id=x.document_line_id WHERE l.document_id=? ORDER BY x.id', [$id]);
         $assigned = [];
@@ -371,7 +382,7 @@ if ($doc && !$editing) {
         if ($requestLinkedDraft) {
             echo '<input type="hidden" name="lines[0][requisition_item_id]" value="">';
         } else {
-            $opts = array_column(rows("SELECT f.requisition_item_id,CONCAT_WS(' · ',r.request_no,m.material_code,m.name,NULLIF(m.specification,''),CONCAT(f.remaining_qty,' ',u.code),w.name) label FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN warehouses w ON w.id=r.warehouse_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id WHERE r.status IN ('APPROVED','PARTIALLY_ISSUED') AND f.remaining_qty>0 ORDER BY r.id DESC"), 'label', 'requisition_item_id');
+            $opts = array_column(rows("SELECT f.requisition_item_id,CONCAT_WS(' · ',r.request_no,m.material_code,m.name,NULLIF(m.specification,''),CONCAT(f.remaining_qty,' ',u.code),w.name) label FROM ($fulfillment) f JOIN requisitions r ON r.id=f.requisition_id JOIN warehouses w ON w.id=r.warehouse_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id WHERE r.status IN ('APPROVED','PARTIALLY_ISSUED') AND f.remaining_qty>0 ORDER BY r.id DESC"), 'label', 'requisition_item_id');
             field('lines[0][requisition_item_id]', 'Approved request line (blank for direct issue)', '', 'select', $opts);
         }
     }
@@ -410,18 +421,28 @@ if ($doc && !$editing) {
     }
     field('remarks', 'Purpose / inspection remarks', $doc['remarks'] ?? '', 'textarea', [], in_array($type, ['ISSUE','RETURN','ADJUSTMENT','DISPOSAL'], true));
     echo '</div>';
+    echo '<fieldset class="mt-3"><legend>Slip signatories</legend>
+        <p>Choose the employees whose names will appear on the slip. Leave Issued by or Approved by blank to use the recorded posting or approval.</p><div class="form-grid">';
     if ($type === 'ISSUE') {
-        echo '<fieldset class="mt-3"><legend>Slip signatories</legend>
-            <p>Choose the employees whose names will appear on the slip. Leave Issued by or Approved by blank to use the recorded posting or approval.</p><div class="form-grid">';
         field('recipient_employee_id', 'Received by', $doc['recipient_employee_id'] ?? '', 'select', options_for('employees', [$savedHeader['recipient_employee_id'] ?? null]), true);
-        $activeEmployees = options_for('employees');
-        foreach (ISSUE_SIGNATORY_FIELDS as $key => $label) {
-            $selected = $doc[$key] ?? null;
-            $options = $selected !== null && !isset($activeEmployees[$selected]) ? options_for('employees', [$selected]) : $activeEmployees;
-            field($key, $label, $selected, 'select', $options);
-        }
-        echo '</div></fieldset>';
+    } elseif (in_array($type, ['RECEIPT','TRANSFER','DISPOSAL'], true)) {
+        field('recipient_employee_id', match ($type) {
+            'RECEIPT' => 'Received by',
+            'TRANSFER' => 'Received by',
+            'DISPOSAL' => 'Retrieved by',
+        }, $doc['recipient_employee_id'] ?? '', 'select', options_for('employees', [$savedHeader['recipient_employee_id'] ?? null]));
     }
+    $activeEmployees = options_for('employees');
+    foreach (SLIP_SIGNATORY_FIELDS as $key => $label) {
+        $selected = $doc[$key] ?? null;
+        $options = $selected !== null && !isset($activeEmployees[$selected]) ? options_for('employees', [$selected]) : $activeEmployees;
+        field($key, $label, $selected, 'select', $options, placeholder: match ($key) {
+            'issued_by_employee_id' => 'Automatic · posting user',
+            'approved_by_employee_id' => 'Automatic · recorded approver',
+            default => 'Select…'
+        });
+    }
+    echo '</div></fieldset>';
     if ($editingPosted) {
         button_action('edit_posted', 'Save posted changes', true, 'Update this transaction and its stock records.');
     } else {

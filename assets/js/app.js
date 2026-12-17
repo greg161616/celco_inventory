@@ -10,26 +10,38 @@
     const colors = ['#0057b8', '#edb400', '#258375', '#64748b', '#a85b18', '#5472a4', '#704997'];
 
     // Short, non-blocking effects for elements updated in place.
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce), print');
     const effects = {
         reveal: [{opacity: .55}, 160],
+        card: [{opacity: .65, translate: '0 6px'}, 200],
+        metric: [{opacity: .55, translate: '0 4px'}, 240],
         select: [{scale: '.94', opacity: .65}, 150],
         scan: [{backgroundColor: '#cce6ff', boxShadow: 'inset 0 0 0 2px #2778c8'}, 400],
         quantity: [{backgroundColor: '#ffedac'}, 600],
         status: [{scale: '.94', boxShadow: '0 0 0 4px #1871cc36'}, 220]
     };
-    function motion(element, effect = 'reveal') {
+    function motion(element, effect = 'reveal', delay = 0) {
         if (!element?.animate || reducedMotion.matches) return;
         const [from, duration] = effects[effect];
         const current = element.getAnimations().find(animation => animation.id === 'celco-motion');
         current?.cancel();
-        element.animate([from, {}], {id: 'celco-motion', duration, easing: 'ease-out'});
+        element.animate([from, {}], {id: 'celco-motion', duration, delay, fill: 'backwards', easing: 'ease-out'});
     }
-    reducedMotion.addEventListener('change', () => {
-        if (!reducedMotion.matches) return;
+    function finishMotion() {
         for (const animation of document.getAnimations()) {
             if (animation.id === 'celco-motion') animation.cancel();
         }
+        for (const canvas of document.querySelectorAll('canvas[data-chart]')) {
+            const chart = window.Chart?.getChart(canvas);
+            if (!chart || !chart.options.animation) continue;
+            chart.stop();
+            chart.options.animation = false;
+            chart.update('none');
+        }
+    }
+    window.addEventListener('beforeprint', finishMotion);
+    reducedMotion.addEventListener('change', () => {
+        if (reducedMotion.matches) finishMotion();
     });
 
     function setDesktopPreference(compact) {
@@ -230,7 +242,7 @@
         window.setInterval(refresh, 60000);
     }
 
-    function initChartsAndTables(root = document) {
+    function initChartsAndTables(root, previousCharts) {
         root.querySelectorAll('table[data-table]').forEach(table => {
             if (window.DataTable && !window.DataTable.isDataTable(table) && !table.querySelector('tbody [colspan]')) {
                 new window.DataTable(table, {pageLength: 25, order: []});
@@ -253,7 +265,8 @@
                 config.options ??= {};
                 config.options.responsive = true;
                 config.options.maintainAspectRatio = false;
-                config.options.animation = false;
+                const animate = !reducedMotion.matches && !previousCharts?.has(canvas.dataset.chart);
+                config.options.animation = animate ? {duration: 380, easing: 'easeOutQuart'} : false;
                 config.options.plugins ??= {};
                 config.options.plugins.legend ??= {display: radial || config.data.datasets.length > 1, position: 'bottom'};
                 new window.Chart(canvas, config);
@@ -269,16 +282,42 @@
         });
     }
 
-    function initPage(root) {
-        initChartsAndTables(root);
+    function initPage(root, previous = null) {
+        initChartsAndTables(root, previous?.charts);
         window.CelcoOperations?.init(root);
+        // Keep the current totals readable throughout the transition, including zero.
+        const metrics = root.querySelectorAll('[data-metric]');
+        metrics.forEach((value, index) => {
+            const prior = previous?.metrics.get(value.dataset.metric);
+            if (prior === undefined) motion(value.parentElement, 'card', Math.min(index, 5) * 24);
+            else if (prior !== value.textContent) motion(value, 'metric');
+        });
+        if (!previous) return;
+        if (!metrics.length) motion(root);
+        // Only compare matching records. A new search order or warehouse is not a stock change.
+        if (!previous.values.size) return;
+        for (const node of root.querySelectorAll('[data-update-key]')) {
+            const prior = previous.values.get(node.dataset.updateKey);
+            if (prior !== undefined && prior !== node.textContent) {
+                motion(node, node.hasAttribute('data-status') ? 'status' : 'quantity');
+            }
+        }
     }
 
     function disposePage(root) {
-        root.querySelectorAll('canvas[data-chart]').forEach(canvas => window.Chart?.getChart(canvas)?.destroy());
+        const values = new Map();
+        const metrics = new Map();
+        const charts = new Set();
+        for (const node of root.querySelectorAll('[data-update-key]')) values.set(node.dataset.updateKey, node.textContent);
+        for (const node of root.querySelectorAll('[data-metric]')) metrics.set(node.dataset.metric, node.textContent);
+        root.querySelectorAll('canvas[data-chart]').forEach(canvas => {
+            charts.add(canvas.dataset.chart);
+            window.Chart?.getChart(canvas)?.destroy();
+        });
         root.querySelectorAll('table[data-table]').forEach(table => {
             if (window.DataTable?.isDataTable(table)) new window.DataTable(table).destroy();
         });
+        return {values, metrics, charts};
     }
 
     window.CelcoUI = Object.freeze({fetchJSON, motion, toast, confirm: confirmAction, initPage, disposePage});

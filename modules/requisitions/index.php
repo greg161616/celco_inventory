@@ -28,7 +28,7 @@ layout_start('Material requisitions', 'requisitions');
 if ($r) {
     page_link($base, 'All requests');
     document_print_controls('REQUISITION', $id);
-    echo '<section class="panel"><h2>' . e($r['request_no']) . '</h2><p>' . status_badge($r['status'], $r['request_no']) . ' <span class="text-secondary">·</span> ' . e(implode(' · ', array_filter([$r['department'],$r['requester'],$r['warehouse'],$r['project'],$r['supply_type']]))) . '</p><p>' . e($r['purpose']) . '</p></section>';
+    echo '<section class="panel"><h2>' . e($r['request_no']) . '</h2><p>' . status_badge($r['status'], $r['request_no']) . ' <span class="text-secondary">·</span> ' . e(implode(' · ', array_filter([$r['department'],'Requested by ' . $r['requester'],$r['warehouse'],$r['project'],$r['supply_type']]))) . '</p><p>' . e($r['purpose']) . '</p></section>';
     $lines = request_lines($id);
     $issueDraft = request_issue_draft($id);
     $columns = ['material' => 'Material', 'unit' => 'Unit'];
@@ -81,21 +81,23 @@ if ($r) {
             'quantity'=>$line['remaining_qty']], $lines);
         render_shortages($open, $r['request_no']);
     }
-    $decisions = rows('SELECT a.decided_at,u.username,a.decision,a.remarks FROM requisition_approvals a JOIN users u ON u.id=a.decided_by WHERE requisition_id=? ORDER BY a.id', [$id]);
+    $decisions = rows('SELECT a.decided_at,' . user_name_sql('u', 'a.decided_by_name') . ' reviewer,a.decision,a.remarks FROM requisition_approvals a JOIN users u ON u.id=a.decided_by WHERE requisition_id=? ORDER BY a.id', [$id]);
     echo '<details class="panel" ' . ($decisions ? 'open' : '') . '><summary><strong>Decision history</strong> <span class="text-secondary">(' . count($decisions) . ')</span></summary>';
     if ($decisions) {
-        table_html(['decided_at' => 'Time','username' => 'Reviewer','decision' => 'Decision','remarks' => 'Remarks'], $decisions);
+        table_html(['decided_at' => 'Time','reviewer' => 'Reviewer','decision' => 'Decision','remarks' => 'Remarks'], $decisions);
     } else {
         echo '<p class="empty-state">No decisions recorded yet.</p>';
     }
     echo '</details>';
+    document_activity('requisitions', $id);
 } elseif (isset($_GET['new'])) {
     require_permission('requisition.create');
     $prefill = submitted_material_lines();
     page_link($base, 'All requests');
-    echo '<form class="panel" method="post" data-lines-form data-material-wizard data-requisition-form data-lines-prefill="' . e(json_encode($prefill)) . '"' . form_validation_data_attribute() . ' data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . submission_field('REQ') . '<p>Requester · ' . e($user['username']) . '</p><div class="form-grid">';
+    echo '<form class="panel" method="post" data-lines-form data-material-wizard data-requisition-form data-lines-prefill="' . e(json_encode($prefill)) . '"' . form_validation_data_attribute() . ' data-lookup="' . e(app_url('api/lookup.php')) . '">' . csrf_field() . submission_field('REQ') . '<p>Requester · ' . e($user['full_name']) . '</p><div class="form-grid">';
     if (can('users.manage')) {
-        $options = array_column(rows("SELECT u.id,u.username FROM users u WHERE u.is_active=1 AND EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=u.role_id AND p.code='requisition.create') ORDER BY u.username"), 'username', 'id');
+        $requester = user_name_sql('u');
+        $options = array_column(rows("SELECT u.id,CONCAT($requester,' (',u.username,')') username FROM users u WHERE u.is_active=1 AND EXISTS(SELECT 1 FROM role_permissions rp JOIN permissions p ON p.id=rp.permission_id WHERE rp.role_id=u.role_id AND p.code='requisition.create') ORDER BY u.username"), 'username', 'id');
         field('requested_by', 'Requester', $actor, 'select', $options, true);
     }
     field('department_id', 'Department', $user['department_id'], 'select', options_for('departments'), true);
@@ -159,7 +161,7 @@ if ($r) {
     echo '<button class="btn btn-light">Search</button></form><div data-filter-results>';
     table_html(
         ['request_no' => 'Request', 'requester' => 'Requester', 'department' => 'Department', 'created_at' => 'Created', 'status' => 'Status'],
-        rows("SELECT r.id,r.request_no,u.username requester,d.name department,r.created_at,r.status FROM requisitions r JOIN users u ON u.id=r.requested_by JOIN departments d ON d.id=r.department_id $where ORDER BY r.id DESC" . page_limit(), $args),
+        rows("SELECT r.id,r.request_no," . user_name_sql('u','r.requested_by_name') . " requester,d.name department,r.created_at,r.status FROM requisitions r JOIN users u ON u.id=r.requested_by JOIN departments d ON d.id=r.department_id $where ORDER BY r.id DESC" . page_limit(), $args),
         fn ($x) => dialog_link($base . '?id=' . $x['id'], 'View')
     );
     pager((int)scalar("SELECT COUNT(*) FROM requisitions r JOIN users u ON u.id=r.requested_by JOIN departments d ON d.id=r.department_id $where", $args));

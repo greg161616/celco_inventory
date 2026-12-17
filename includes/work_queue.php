@@ -4,32 +4,36 @@ declare(strict_types=1);
 require_once __DIR__ . '/inventory.php';
 require_once __DIR__ . '/availability.php';
 
-// Every branch returns one row per task. Authorize before including it in counts or results.
+/** Each authorized branch pairs a SELECT with its positional parameters.
+ * @return array<string, array{string, list<int>}>
+ */
 function work_sources(int $actor, ?int $warehouse): array
 {
     $sources = [];
-    $location = $warehouse ? " AND r.warehouse_id=$warehouse" : '';
+    $location = $warehouse ? ' AND r.warehouse_id=?' : '';
+    $locationArgs = $warehouse ? [$warehouse] : [];
     $request = "r.id, r.request_no ref, r.created_at started, r.status,
         CONCAT_WS(' · ',dep.name,w.name) context";
     $from = " FROM requisitions r JOIN departments dep ON dep.id=r.department_id JOIN warehouses w ON w.id=r.warehouse_id";
     if (can('requisition.approve')) {
-        $sources['approve'] = "SELECT 'approve' kind, $request, NULL draft, 0 shortage $from
-            WHERE r.status='SUBMITTED' AND r.requested_by<>$actor $location";
+        $sources['approve'] = ["SELECT 'approve' kind, $request, NULL draft, 0 shortage $from
+            WHERE r.status='SUBMITTED' AND r.requested_by<>? $location", [$actor,...$locationArgs]];
     }
     if (can('stock.issue')) {
-        $sources['issue'] = "SELECT 'issue' kind, $request,
+        $fulfillment = requisition_fulfillment_sql();
+        $sources['issue'] = ["SELECT 'issue' kind, $request,
             (SELECT MAX(doc.id) FROM requisition_items i JOIN stock_document_lines l ON l.requisition_item_id=i.id
                 JOIN stock_documents doc ON doc.id=l.document_id
                 WHERE i.requisition_id=r.id AND doc.status='DRAFT' AND doc.document_type='ISSUE') draft,
-            EXISTS(SELECT 1 FROM v_requisition_fulfillment f
+            EXISTS(SELECT 1 FROM ($fulfillment) f
                 LEFT JOIN inventory_stocks s ON s.material_id=f.material_id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id
                 WHERE f.requisition_id=r.id GROUP BY f.material_id HAVING SUM(f.remaining_qty)>COALESCE(MAX(s.quantity),0)) shortage
-            $from WHERE r.status IN ('APPROVED','PARTIALLY_ISSUED') $location";
+            $from WHERE r.status IN ('APPROVED','PARTIALLY_ISSUED') $location", $locationArgs];
     }
     if (can('requisition.create')) {
         $states = can('stock.issue') ? "'SUBMITTED','DRAFT'" : "'SUBMITTED','DRAFT','APPROVED','PARTIALLY_ISSUED'";
-        $sources['track'] = "SELECT 'track' kind, $request, NULL draft, 0 shortage $from
-            WHERE r.requested_by=$actor AND r.status IN ($states) $location";
+        $sources['track'] = ["SELECT 'track' kind, $request, NULL draft, 0 shortage $from
+            WHERE r.requested_by=? AND r.status IN ($states) $location", [$actor,...$locationArgs]];
     }
     $types = [];
     foreach (DOCUMENT_PERMISSIONS as $type => $permission) {
@@ -37,9 +41,9 @@ function work_sources(int $actor, ?int $warehouse): array
     }
     if ($types) {
         $at = $warehouse ? " AND EXISTS(SELECT 1 FROM stock_document_lines l WHERE l.document_id=d.id
-            AND (l.from_warehouse_id=$warehouse OR l.to_warehouse_id=$warehouse))" : '';
+            AND (l.from_warehouse_id=? OR l.to_warehouse_id=?))" : '';
         $allowed = implode(',', $types);
-        $sources['draft'] = "SELECT 'draft' kind,d.id,d.document_no ref,d.created_at started,d.status,
+        $sources['draft'] = ["SELECT 'draft' kind,d.id,d.document_no ref,d.created_at started,d.status,
                 d.document_type context,NULL draft,
                 (d.document_type='ISSUE' AND EXISTS(
                     SELECT 1 FROM stock_document_lines l LEFT JOIN inventory_stocks s
@@ -50,22 +54,22 @@ function work_sources(int $actor, ?int $warehouse): array
             FROM stock_documents d WHERE d.status='DRAFT' AND d.document_type IN ($allowed) $at
             AND (d.document_type<>'ISSUE' OR NOT EXISTS(SELECT 1 FROM stock_document_lines l
                 JOIN requisition_items i ON i.id=l.requisition_item_id JOIN requisitions r ON r.id=i.requisition_id
-                WHERE l.document_id=d.id AND r.status IN ('APPROVED','PARTIALLY_ISSUED')))";
+                WHERE l.document_id=d.id AND r.status IN ('APPROVED','PARTIALLY_ISSUED')))", $warehouse ? [$warehouse,$warehouse] : []];
     }
     $counts = [];
-    if (can('stock_count.manage')) $counts[] = "(c.status='COUNTING' AND c.counted_by=$actor)";
-    if (can('stock_count.approve')) $counts[] = "(c.status='REVIEWED' AND c.counted_by<>$actor)";
+    if (can('stock_count.manage')) $counts[] = "(c.status='COUNTING' AND c.counted_by=?)";
+    if (can('stock_count.approve')) $counts[] = "(c.status='REVIEWED' AND c.counted_by<>?)";
     if ($counts) {
-        $sources['count'] = "SELECT 'count' kind,c.id,c.count_no ref,c.created_at started,c.status,w.name context,NULL draft,0 shortage
+        $sources['count'] = ["SELECT 'count' kind,c.id,c.count_no ref,c.created_at started,c.status,w.name context,NULL draft,0 shortage
             FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id WHERE (" . implode(' OR ', $counts) . ')'
-            . ($warehouse ? " AND c.warehouse_id=$warehouse" : '');
+            . ($warehouse ? ' AND c.warehouse_id=?' : ''), [...array_fill(0,count($counts),$actor),...$locationArgs]];
     }
     if (can('users.manage')) {
-        $sources['account'] = "SELECT 'account' kind,u.id,u.username ref,u.created_at started,'SETUP' status,
+        $sources['account'] = ["SELECT 'account' kind,u.id,u.username ref,u.created_at started,'SETUP' status,
             'Link an active employee and department' context,NULL draft,0 shortage
             FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN employees e ON e.id=u.employee_id
             LEFT JOIN departments d ON d.id=e.department_id
-            WHERE u.is_active=1 AND r.code='REQUESTER' AND (COALESCE(e.is_active,0)=0 OR COALESCE(d.is_active,0)=0)" . ($warehouse ? ' AND 1=0' : '');
+            WHERE u.is_active=1 AND r.code='REQUESTER' AND (COALESCE(e.is_active,0)=0 OR COALESCE(d.is_active,0)=0)" . ($warehouse ? ' AND 1=0' : ''), []];
     }
     return $sources;
 }
@@ -125,7 +129,7 @@ function render_my_work(array $user): void
         echo '<div class="work-levels" aria-label="Availability by material">';
         foreach (['low'=>['Low stock','low'], 'unavailable'=>['Out of stock','out'], 'adequate'=>['Above minimum','ok'], 'total'=>['Active materials','']] as $key => [$label,$level]) {
             echo '<a class="work-level ' . $key . '" href="' . e(app_url(stock_balance_path($warehouse, null, $level))) . '">'
-                . '<span>' . e($label) . '</span><strong>' . e($summary[$key]) . '</strong><i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>';
+                . '<span>' . e($label) . '</span><strong data-metric="work-' . e($key) . '">' . e($summary[$key]) . '</strong><i class="bi bi-arrow-up-right" aria-hidden="true"></i></a>';
         }
         echo '</div>';
     }
@@ -134,13 +138,12 @@ function render_my_work(array $user): void
         return;
     }
     $shortOnly = $filter === 'short';
-    if ($shortOnly) {
-        $source = implode(' UNION ALL ', array_intersect_key($sources, ['issue'=>true,'draft'=>true]));
-    } else {
-        $source = $filter ? ($sources[$filter] ?? null) : implode(' UNION ALL ', $sources);
-    }
+    $selectedSources = $shortOnly
+        ? array_intersect_key($sources, ['issue'=>true,'draft'=>true])
+        : ($filter ? array_intersect_key($sources, [$filter=>true]) : $sources);
+    $source = implode(' UNION ALL ', array_column($selectedSources, 0));
+    $args = array_merge(...array_column($selectedSources, 1));
     $from = " FROM ($source) tasks WHERE " . ($shortOnly ? 'shortage=1' : '1=1');
-    $args = [];
     if ($q !== null) {
         $from .= " AND LOCATE(?,CONCAT_WS(' ',ref,context,status))>0";
         $args[] = $q;
@@ -168,10 +171,10 @@ function render_my_work(array $user): void
     echo '</section>';
     if ($total > 25 || page_num() > 1) pager($total);
     if (!$filter && !$q && page_num() === 1 && !empty($summary['low']) && can_any(['stock.receive','stock.issue','stock.adjust'])) {
-        $stock = stock_availability_sql($warehouse);
+        $stock = low_stock_sql($warehouse !== null);
         $rows = rows("SELECT a.material_code,a.name,m.specification,a.available_qty,u.code unit,a.reorder_level
-            FROM ($stock) a JOIN materials m ON m.id=a.material_id JOIN units u ON u.id=a.unit_id
-            WHERE a.stock_level='low' ORDER BY a.available_qty / NULLIF(a.reorder_level,0),a.material_code LIMIT 5");
+            FROM ($stock) a JOIN materials m ON m.id=a.material_id JOIN units u ON u.id=m.unit_id
+            WHERE a.available_qty>0 ORDER BY a.available_qty / NULLIF(a.reorder_level,0),a.material_code LIMIT 5", $warehouse ? [$warehouse] : []);
         $base = stock_balance_path($warehouse, null, 'low');
         echo '<section class="work-list"><header><h2>Low stock</h2>';
         page_link($base, 'View all low stock', 'btn btn-sm btn-outline-primary');

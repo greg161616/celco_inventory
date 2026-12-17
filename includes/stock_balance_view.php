@@ -45,7 +45,9 @@ function render_stock_balance_view(string $formAction): void
         $receiptFilter .= ' AND l.to_warehouse_id=?';
         $receiptArgs[] = $warehouse;
     }
-    $source = ' FROM (' . stock_availability_sql($warehouse) . ') a
+    $warehouseArgs = $warehouse === null ? [] : [$warehouse];
+    $sourceArgs = [...$warehouseArgs, ...$receiptArgs];
+    $source = ' FROM (' . stock_availability_sql($warehouse !== null) . ') a
         JOIN materials m ON m.id=a.material_id
         JOIN categories c ON c.id=a.category_id
         JOIN units u ON u.id=a.unit_id';
@@ -75,11 +77,11 @@ function render_stock_balance_view(string $formAction): void
     }
     db()->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     [$balances, $totals, $months] = atomic(static function () use (
-        $source, $where, $bindings, $warehouse, $receiptsOnly, $receiptFilter, $receiptArgs, $posted, $view
+        $source, $sourceArgs, $where, $bindings, $warehouseArgs, $receiptsOnly, $receiptFilter, $receiptArgs, $posted, $view
     ) {
         $months = array_column(rows("SELECT DISTINCT DATE_FORMAT(d.document_date,'%Y-%m') receipt_month
             FROM stock_documents d WHERE d.document_type='RECEIPT' AND $posted"), 'receipt_month');
-        $historyLocation = $warehouse ? " AND h.warehouse_id=$warehouse" : '';
+        $historyLocation = $warehouseArgs ? ' AND h.warehouse_id=?' : '';
         $receivedColumns = $receiptsOnly ? 'received.received_qty, received.last_receipt,' : '';
         $receivedTotal = $receiptsOnly ? 'SUM(received.received_qty) received_qty,' : '';
         // The unit-cost view follows the selected receipts. Current valuations retain the latest known cost.
@@ -101,10 +103,10 @@ function render_stock_balance_view(string $formAction): void
              WHERE l.material_id = a.material_id AND l.unit_cost IS NOT NULL AND $priceFilter
              ORDER BY $priceOrder d.posted_at DESC, d.id DESC, l.id DESC LIMIT 1)
              LEFT JOIN stock_documents doc ON doc.id = price.document_id"
-            . $where . ' ORDER BY a.name, a.material_code' . page_limit(), [...$receiptArgs, ...$priceArgs, ...$bindings]);
+            . $where . ' ORDER BY a.name, a.material_code' . page_limit(), [...$warehouseArgs, ...$sourceArgs, ...$priceArgs, ...$bindings]);
         $totals = rows("SELECT u.code AS unit, COUNT(*) AS material_count, $receivedTotal
             SUM(a.total_qty) AS quantity,SUM(a.available_qty) AS available_qty"
-            . $source . $where . ' GROUP BY u.id, u.code ORDER BY u.code', [...$receiptArgs, ...$bindings]);
+            . $source . $where . ' GROUP BY u.id, u.code ORDER BY u.code', [...$sourceArgs, ...$bindings]);
         return [$balances, $totals, $months];
     });
 

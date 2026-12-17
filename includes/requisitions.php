@@ -27,7 +27,7 @@ function create_request(array $input, array $lines, int $actor, string $number):
             $dep = scalar('SELECT department_id FROM projects WHERE id=?', [$project]);
             ensure(!$dep || $dep == $department, 'Project belongs to a different department.', 'project_id');
         }
-        $id = insert_record('requisitions', ['request_no' => $number,'requested_by' => $requester,'department_id' => $department,'project_id' => $project,'warehouse_id' => active_ref('warehouses', $input['warehouse_id'] ?? null, true, null, 'warehouse_id'),'supply_type' => $supplyType,'purpose' => string_value($input['purpose'] ?? '', 6000, true, 'purpose')]);
+        $id = insert_record('requisitions', ['request_no' => $number,'requested_by' => $requester,'requested_by_name' => actor_name($requester),'department_id' => $department,'project_id' => $project,'warehouse_id' => active_ref('warehouses', $input['warehouse_id'] ?? null, true, null, 'warehouse_id'),'supply_type' => $supplyType,'purpose' => string_value($input['purpose'] ?? '', 6000, true, 'purpose')]);
         foreach ($lines as $index => $line) {
             $prefix = 'lines[' . $index . ']';
             $m = active_ref('materials', $line['material_id'] ?? null, true, null, $prefix . '[material_id]');
@@ -135,7 +135,7 @@ function request_transition(int $id, string $action, int $actor, array $input): 
                 }
             }
             run_sql('UPDATE requisitions SET status=? WHERE id=?', [$status,$id]);
-            insert_record('requisition_approvals', ['requisition_id' => $id,'decided_by' => $actor,'decision' => $status,'remarks' => $remarks]);
+            insert_record('requisition_approvals', ['requisition_id' => $id,'decided_by' => $actor,'decided_by_name' => actor_name($actor),'decision' => $status,'remarks' => $remarks]);
             notify_users([(int)$r['requested_by']], $status, $r['request_no'] . ' · ' . strtolower($status), null, $id);
             if ($status === 'APPROVED') {
                 notify_users(recipients('stock.issue'), 'AWAITING_ISSUE', $r['request_no'] . ' · issuance draft ' . $issueDraft['document_no'] . ' is ready for warehouse review.', null, $id);
@@ -146,12 +146,13 @@ function request_transition(int $id, string $action, int $actor, array $input): 
 }
 function request_access(int $id, int $actor): array
 {
-    $r = row('SELECT r.*,u.username requester,w.name warehouse,d.name department,p.name project FROM requisitions r JOIN users u ON u.id=r.requested_by JOIN warehouses w ON w.id=r.warehouse_id JOIN departments d ON d.id=r.department_id LEFT JOIN projects p ON p.id=r.project_id WHERE r.id=?',[$id]);
+    $r = row('SELECT r.*,' . user_name_sql('u', 'r.requested_by_name') . ' requester,w.name warehouse,d.name department,p.name project FROM requisitions r JOIN users u ON u.id=r.requested_by JOIN warehouses w ON w.id=r.warehouse_id JOIN departments d ON d.id=r.department_id LEFT JOIN projects p ON p.id=r.project_id WHERE r.id=?',[$id]);
     if (!$r || ($r['requested_by'] != $actor && !can('stock.issue') && !can('requisition.approve'))) {
         deny();
     }return $r;
 }
 function request_lines(int $id): array
 {
-    return rows("SELECT f.*,m.material_code,CASE WHEN u.code='M' THEN i.installation_name ELSE '' END installation_name,CONCAT_WS(' · ',m.material_code,m.name,NULLIF(m.specification,'')) material,u.code unit,COALESCE(s.quantity,0) available FROM v_requisition_fulfillment f JOIN requisitions r ON r.id=f.requisition_id JOIN requisition_items i ON i.id=f.requisition_item_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
+    $fulfillment = requisition_fulfillment_sql();
+    return rows("SELECT f.*,m.material_code,CASE WHEN u.code='M' THEN i.installation_name ELSE '' END installation_name,CONCAT_WS(' · ',m.material_code,m.name,NULLIF(m.specification,'')) material,u.code unit,COALESCE(s.quantity,0) available FROM ($fulfillment) f JOIN requisitions r ON r.id=f.requisition_id JOIN requisition_items i ON i.id=f.requisition_item_id JOIN materials m ON m.id=f.material_id JOIN units u ON u.id=m.unit_id LEFT JOIN inventory_stocks s ON s.material_id=m.id AND s.stock_condition='GOOD' AND s.warehouse_id=r.warehouse_id WHERE r.id=? ORDER BY f.requisition_item_id",[$id]);
 }

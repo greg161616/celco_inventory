@@ -167,9 +167,9 @@ function requisition_approver_names(array $requestIds): string
 {
     if (!$requestIds) return '';
     $placeholders = implode(',', array_fill(0, count($requestIds), '?'));
-    $approvers = rows("SELECT DISTINCT COALESCE(NULLIF(e.full_name,''),u.username) AS name
+    $reviewer = user_name_sql('u','a.decided_by_name');
+    $approvers = rows("SELECT DISTINCT $reviewer AS name
         FROM requisition_approvals a JOIN users u ON u.id=a.decided_by
-        LEFT JOIN employees e ON e.id=u.employee_id
         WHERE a.id IN (SELECT MAX(id) FROM requisition_approvals
             WHERE decision='APPROVED' AND requisition_id IN ($placeholders) GROUP BY requisition_id)
         ORDER BY name", $requestIds);
@@ -197,30 +197,35 @@ function document_form(string $type, int $id, string $template, array $extras = 
             NULL unit_cost
             FROM requisition_items i JOIN materials m ON m.id=i.material_id JOIN units u ON u.id=m.unit_id
             WHERE i.requisition_id=? ORDER BY i.id', [$id]);
-        $requested = scalar('SELECT COALESCE(e.full_name,u.username) FROM users u LEFT JOIN employees e ON e.id=u.employee_id WHERE u.id=?', [$doc['requested_by']]);
-        $issued = rows("SELECT DISTINCT COALESCE(e.full_name,u.username) issuer FROM requisition_items i
+        $issuer = user_name_sql('u','d.posted_by_name');
+        $issued = rows("SELECT DISTINCT $issuer issuer FROM requisition_items i
             JOIN stock_document_lines l ON l.requisition_item_id=i.id JOIN stock_documents d ON d.id=l.document_id
-            JOIN users u ON u.id=d.posted_by LEFT JOIN employees e ON e.id=u.employee_id
+            JOIN users u ON u.id=d.posted_by
             WHERE i.requisition_id=? AND d.status='POSTED' AND d.document_type='ISSUE'
               AND NOT EXISTS(SELECT 1 FROM stock_documents rev WHERE rev.reverses_document_id=d.id AND rev.status='POSTED')", [$id]);
-        $form['signatures']['Requested by'] = $requested;
+        $form['signatures']['Requested by'] = $doc['requester'];
         $form['signatures']['Approved by'] = requisition_approver_names([$id]);
         if ($template === 'mrs') $form['signatures']['Issued by'] = implode(', ',array_column($issued,'issuer'));
     } else {
         require_permission(DOCUMENT_PERMISSIONS[$type]);
+        $creator = user_name_sql('c','d.created_by_name');
+        $poster = user_name_sql('p','d.posted_by_name');
+        $approver = user_name_sql('a','d.approved_by_name');
+        $reversedBy = user_name_sql('ru','rev.posted_by_name');
         $doc = row("SELECT d.*,sp.name supplier,sp.address supplier_address,dep.name department,emp.full_name recipient,
-            pj.name project,pj.project_code,COALESCE(ec.full_name,c.username) creator,COALESCE(ep.full_name,p.username) poster,
-            COALESCE(ea.full_name,a.username) approver,rev.document_no reversal,
+            pj.name project,pj.project_code,$creator creator,$poster poster,
+            $approver approver,rev.document_no reversal,$reversedBy reversed_by,
             issuer.full_name issue_issuer, authorizer.full_name issue_approver, checker.full_name issue_checker
-            FROM stock_documents d JOIN users c ON c.id=d.created_by LEFT JOIN employees ec ON ec.id=c.employee_id
-            LEFT JOIN users p ON p.id=d.posted_by LEFT JOIN employees ep ON ep.id=p.employee_id
-            LEFT JOIN users a ON a.id=d.approved_by LEFT JOIN employees ea ON ea.id=a.employee_id
+            FROM stock_documents d JOIN users c ON c.id=d.created_by
+            LEFT JOIN users p ON p.id=d.posted_by
+            LEFT JOIN users a ON a.id=d.approved_by
             LEFT JOIN employees issuer ON issuer.id=d.issued_by_employee_id
             LEFT JOIN employees authorizer ON authorizer.id=d.approved_by_employee_id
             LEFT JOIN employees checker ON checker.id=d.checked_by_employee_id
             LEFT JOIN suppliers sp ON sp.id=d.supplier_id LEFT JOIN departments dep ON dep.id=d.department_id
             LEFT JOIN employees emp ON emp.id=d.recipient_employee_id LEFT JOIN projects pj ON pj.id=d.project_id
             LEFT JOIN stock_documents rev ON rev.reverses_document_id=d.id AND rev.status='POSTED'
+            LEFT JOIN users ru ON ru.id=rev.posted_by
             WHERE d.id=? AND d.document_type=?", [$id,$type]);
         ensure((bool)$doc, 'Document not found.');
         $form['number'] = $doc['document_no'];
@@ -246,7 +251,8 @@ function document_form(string $type, int $id, string $template, array $extras = 
                 $form['meta']['Purchase Order No.'] = $doc['po_number'] ?? '';
                 $form['meta']['Invoice No.'] = $doc['sales_invoice_number'] ?? '';
                 $form['signatures']['Prepared by'] = $doc['creator'];
-                $form['signatures']['Approved by'] = $doc['approver'];
+                $form['signatures']['Checked by'] = $doc['issue_checker'] ?: $form['signatures']['Checked by'];
+                $form['signatures']['Approved by'] = $doc['issue_approver'] ?: $doc['approver'];
                 break;
             case 'charge':
                 $form['meta']['Requesting department'] = $doc['department'];
@@ -264,12 +270,21 @@ function document_form(string $type, int $id, string $template, array $extras = 
                     $form['signatures']['Returned by'] = $doc['recipient'];
                     $form['signatures']['Posted by'] = $doc['poster'];
                 }
+                if ($template === 'salvage') {
+                    $form['signatures']['Retrieved by'] = $doc['recipient'];
+                    $form['signatures']['Checked by'] = $doc['issue_checker'] ?: $doc['poster'];
+                }
                 if ($doc['remarks']) $form['meta']['Reason / remarks'] = $doc['remarks'];
                 break;
         }
+        if ($template !== 'receiving') $form['meta']['Prepared by'] = $doc['creator'];
+        if ($doc['poster'] && $template !== 'credit') $form['meta']['Posted by'] = $doc['poster'];
+        if ($doc['approver'] && $template === 'salvage') $form['meta']['Approved by'] = $doc['approver'];
         if ($type === 'ISSUE') {
             $requestIds = array_unique(array_filter(array_column($lines, 'requisition_id')));
-            $approvedBy = $doc['issue_approver'] ?? $doc['approver'] ?? requisition_approver_names($requestIds);
+            $recordedApproval = $doc['approver'] ?? requisition_approver_names($requestIds);
+            $approvedBy = $doc['issue_approver'] ?? $recordedApproval;
+            if ($recordedApproval && $approvedBy !== $recordedApproval) $form['meta']['Request approved by'] = $recordedApproval;
             $form['signatures']['Received by'] = $doc['recipient'];
             $form['signatures']['Issued by'] = $doc['issue_issuer'] ?? $doc['poster']
                 ?? ($doc['status'] === 'CANCELLED' ? 'Cancelled before issuance' : 'Pending posting');
@@ -280,7 +295,10 @@ function document_form(string $type, int $id, string $template, array $extras = 
         }
         if ($doc['external_reference']) $form['meta']['External reference'] = $doc['external_reference'];
         if ($doc['project']) $form['meta']['Project / work order'] = $doc['project_code'] . ' · ' . $doc['project'];
-        if ($doc['reversal']) $form['meta']['Reversed by document'] = $doc['reversal'];
+        if ($doc['reversal']) {
+            $form['meta']['Reversed by document'] = $doc['reversal'];
+            $form['meta']['Reversed by'] = $doc['reversed_by'];
+        }
         $requests = array_unique(array_filter(array_column($lines,'request_no')));
         $issues = array_unique(array_filter(array_column($lines,'issue_no')));
         if ($requests) $form['footer_fields']['Requisition slip No.'] = implode(', ', $requests);

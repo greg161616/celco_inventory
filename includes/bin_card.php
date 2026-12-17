@@ -10,8 +10,8 @@ function bin_card_template(): array
         'title' => 'Bin Card',
         'form_key' => 'bin-card',
         'meta' => array_fill_keys(['Form No.','Stock No.','Location','Name of item','Unit','Description','Maximum','Condition'],''),
-        'columns' => ['date' => 'Date', 'reference' => 'Reference', 'receipts' => 'Receipts', 'issues' => 'Issues', 'balance' => 'Balance'],
-        'widths' => ['date'=>16,'reference'=>36,'receipts'=>16,'issues'=>16,'balance'=>16],
+        'columns' => ['date' => 'Date', 'reference' => 'Reference', 'receipts' => 'Receipts', 'issues' => 'Issues', 'balance' => 'Balance', 'poster' => 'Posted by'],
+        'widths' => ['date'=>14,'reference'=>24,'receipts'=>12,'issues'=>12,'balance'=>13,'poster'=>25],
         'rows' => [], 'min_rows' => 20,
     ];
 }
@@ -47,7 +47,7 @@ function bin_card_form(int $materialId, ?int $warehouseId, string $condition, ?s
     if ($warehouse !== null) {
         $ledger = " FROM inventory_stocks s JOIN stock_movements v ON v.stock_id=s.id
             JOIN stock_document_lines l ON l.id=v.document_line_id
-            JOIN stock_documents d ON d.id=l.document_id
+            JOIN stock_documents d ON d.id=l.document_id LEFT JOIN users p ON p.id=d.posted_by
             WHERE s.material_id=? AND s.warehouse_id=? AND s.stock_condition=? AND d.status='POSTED'";
         $args = [$materialId, $warehouseId, $condition];
         if ($from !== null) {
@@ -65,7 +65,7 @@ function bin_card_form(int $materialId, ?int $warehouseId, string $condition, ?s
         $statement = run_sql('SELECT DATE(v.posted_at) AS date,d.document_no AS reference,
             CASE WHEN v.direction=\'IN\' THEN v.quantity_delta END AS receipts,
             CASE WHEN v.direction=\'OUT\' THEN -v.quantity_delta END AS issues,
-            v.balance_after AS balance' . $ledger . ' ORDER BY COALESCE(v.posting_order,v.id),v.id LIMIT 5001', $args);
+            v.balance_after AS balance,' . user_name_sql('p','d.posted_by_name') . ' poster' . $ledger . ' ORDER BY COALESCE(v.posting_order,v.id),v.id LIMIT 5001', $args);
         foreach ($statement as $entry) {
             $entries[] = $entry;
         }

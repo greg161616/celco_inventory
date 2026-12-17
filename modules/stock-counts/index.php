@@ -8,7 +8,11 @@ $user = require_permission(module_nav()['stock-counts']['permission']);
 $actor = (int)$user['id'];
 $base = 'modules/stock-counts/index.php';
 $id = id_value($_GET['id'] ?? null, false);
-$c = $id ? row('SELECT c.*,w.name warehouse,u.username counter FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id JOIN users u ON u.id=c.counted_by WHERE c.id=?', [$id]) : null;
+$counter = user_name_sql('u', 'c.counted_by_name');
+$approver = user_name_sql('a', 'c.approved_by_name');
+$c = $id ? row("SELECT c.*,w.name warehouse,$counter counter,$approver approver
+    FROM stock_counts c JOIN warehouses w ON w.id=c.warehouse_id JOIN users u ON u.id=c.counted_by
+    LEFT JOIN users a ON a.id=c.approved_by WHERE c.id=?", [$id]) : null;
 ensure(!$id || $c, 'Count not found.');
 post_action(function () use ($id, $base, $actor) {
     $action = $_POST['action'] ?? '';
@@ -50,8 +54,9 @@ if ($c) {
     page_link($base, 'Counting sessions');
     page_link($base . '?id=' . $id . '&print=1', 'Full count sheet');
     print_button();
-    echo '<section class="panel"><h2>' . e($c['count_no']) . '</h2><p>' . e(implode(' · ', [$c['warehouse'],$c['count_date'],$c['counter']]))
+    echo '<section class="panel"><h2>' . e($c['count_no']) . '</h2><p>' . e(implode(' · ', [$c['warehouse'],$c['count_date'],'Counted by ' . $c['counter']]))
         . ' · ' . status_badge($c['status'], $c['count_no']) . '</p><p>' . e($c['remarks']) . '</p>';
+    if ($c['approver']) echo '<p>Approved by ' . e($c['approver']) . '</p>';
     if ($c['adjustment_document_id']) {
         echo '<p>Adjustment ' . e(scalar('SELECT document_no FROM stock_documents WHERE id=?', [$c['adjustment_document_id']])) . '</p>';
     }
@@ -76,6 +81,7 @@ if ($c) {
         button_action('cancel', 'Cancel counting session', true);
     }
     echo '</form>';
+    if (!isset($_GET['print'])) document_activity('stock_counts', $id);
 } elseif (isset($_GET['new'])) {
         require_permission('stock_count.manage');
         echo '<form method="post" class="panel">' . csrf_field() . submission_field('COUNT') . '<div class="form-grid">';

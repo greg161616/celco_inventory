@@ -31,8 +31,15 @@
                 if (!result.success || !result.data?.progress) throw Error('Save unconfirmed. Choose Save this page to check again.');
                 const version = result.data.versions[id];
                 if (version) line.querySelector('[data-count-version]').value = version;
-                const progress = result.data.progress;
-                results.querySelector('[data-count-progress]').textContent = progress.completed + ' / ' + progress.total + ' materials complete';
+                const {completed, total} = result.data.progress;
+                const label = results.querySelector('[data-count-progress]');
+                const summary = completed + ' / ' + total + ' materials complete';
+                if (label.textContent !== summary) {
+                    label.textContent = summary;
+                    const fill = results.querySelector('[data-count-fill]');
+                    if (fill && total > 0) fill.style.transform = 'scaleX(' + completed / total + ')';
+                    window.CelcoUI.motion(label, 'metric');
+                }
                 results.querySelector('[data-stale-count]').hidden = !result.data.stale;
                 if (pending.get(line) !== revision) return;
                 pending.delete(line);
